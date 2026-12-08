@@ -14,6 +14,7 @@ use sha2::{Digest, Sha512};
 use std::{
     collections::BTreeMap,
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -51,6 +52,7 @@ impl ModpackError {
         matches!(
             self,
             Self::Cancelled
+                | Self::Format(FormatError::Cancelled)
                 | Self::Download(DownloadError::Cancelled)
                 | Self::Install(
                     InstallError::Cancelled | InstallError::Download(DownloadError::Cancelled)
@@ -132,7 +134,7 @@ impl ModpackService {
     }
 
     pub fn inspect(archive: &Path) -> Result<Manifest, ModpackError> {
-        Ok(modpack_format::read_pack(archive)?.manifest)
+        Ok(modpack_format::inspect_pack(archive)?)
     }
 
     pub fn show(&self, id: &str) -> Result<PackReceipt, ModpackError> {
@@ -203,7 +205,7 @@ impl ModpackService {
         mode: crate::instances::PackTransactionMode,
     ) -> Result<InstanceMetadata, ModpackError> {
         check(&context)?;
-        let pack = modpack_format::read_pack(archive)?;
+        let pack = modpack_format::read_pack_with_context(archive, context.as_ref())?;
         for value in pack.manifest.dependencies.values() {
             if value.is_empty()
                 || !value
@@ -237,8 +239,8 @@ impl ModpackService {
                 )
             })
             .collect();
-        for (path, bytes) in &pack.overrides {
-            desired.insert(path.clone(), hash(bytes));
+        for (path, file) in &pack.overrides {
+            desired.insert(path.clone(), hash_file(file).map_err(|e| io(file, e))?);
         }
         let fingerprint = hash(&serde_json::to_vec(&(
             &pack.manifest,
@@ -309,6 +311,14 @@ impl ModpackService {
                 for file in selected {
                     check(&context)?;
                     let destination = content_target(&runtime, &file.path)?;
+                    if file.file_size
+                        > fs2::available_space(&runtime).map_err(|e| io(&runtime, e))?
+                    {
+                        return Err(conflict(
+                            &file.path,
+                            "insufficient disk space for pack download",
+                        ));
+                    }
                     let mut request = DownloadRequest::new(file.downloads, &destination)
                         .with_sha1(&file.hashes["sha1"])
                         .with_sha512(&file.hashes["sha512"])
@@ -319,11 +329,16 @@ impl ModpackService {
                     }
                     downloader.download(request).await?;
                 }
-                for (path, bytes) in &pack.overrides {
+                for (path, file) in &pack.overrides {
                     check(&context)?;
                     let target = content_target(&runtime, path)?;
                     fs::create_dir_all(target.parent().unwrap()).map_err(|e| io(&target, e))?;
-                    fs::write(&target, bytes).map_err(|e| io(&target, e))?;
+                    if target.exists() {
+                        fs::remove_file(&target).map_err(|e| io(&target, e))?;
+                    }
+                    let source = fs::File::open(file).map_err(|e| io(file, e))?;
+                    let size = source.metadata().map_err(|e| io(file, e))?.len();
+                    modpack_format::extract_file(source, &target, size, context.as_ref())?;
                 }
                 let receipt = PackReceipt {
                     schema: 1,
@@ -419,15 +434,17 @@ impl ModpackService {
         let mut retained = Vec::new();
         for mut file in manifest.files {
             let target = content_target(&game, &file.path)?;
-            let bytes = fs::read(&target).map_err(|e| io(&target, e))?;
-            if hash(&bytes).eq_ignore_ascii_case(&file.hashes["sha512"]) {
+            if hash_file(&target)
+                .map_err(|e| io(&target, e))?
+                .eq_ignore_ascii_case(&file.hashes["sha512"])
+            {
                 // Selected optional files become required to reproduce this installation.
                 if let Some(env) = &mut file.env {
                     env.client = modpack_format::EnvironmentValue::Required;
                 }
                 retained.push(file);
             } else if include_local || !binary_content_path(&file.path) {
-                overrides.insert(file.path, bytes);
+                overrides.insert(file.path, target);
             } else {
                 return Err(conflict(
                     &file.path,
@@ -458,7 +475,7 @@ impl ModpackService {
                 if name.starts_with("servers.") {
                     continue;
                 } // Private server lists belong in backups.
-                overrides.insert(name.into(), fs::read(&path).map_err(|e| io(&path, e))?);
+                overrides.insert(name.into(), path);
             }
         }
         modpack_format::write_pack(output, &manifest, &overrides)?;
@@ -569,8 +586,8 @@ fn check_update(
 ) -> Result<(), ModpackError> {
     for path in old.keys().chain(desired.keys()) {
         let target = content_target(game, path)?;
-        let actual = match fs::read(&target) {
-            Ok(bytes) => Some(hash(&bytes)),
+        let actual = match hash_file(&target) {
+            Ok(hash) => Some(hash),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(io(&target, e)),
         };
@@ -595,7 +612,7 @@ fn gather_export(
     relative: &Path,
     manifest: &Manifest,
     include_local: bool,
-    output: &mut BTreeMap<String, Vec<u8>>,
+    output: &mut BTreeMap<String, PathBuf>,
 ) -> Result<(), ModpackError> {
     let path = game.join(relative);
     ensure_no_symlinks(game, &path)?;
@@ -626,7 +643,7 @@ fn gather_export(
                 "local binary has no verified remote reference; --include-local-content requires redistribution permission",
             ));
         }
-        output.insert(name, fs::read(&path).map_err(|e| io(&path, e))?);
+        output.insert(name, path);
     }
     Ok(())
 }
@@ -669,6 +686,20 @@ fn ensure_no_symlinks(root: &Path, target: &Path) -> Result<(), ModpackError> {
     }
     Ok(())
 }
+fn hash_file(path: &Path) -> std::io::Result<String> {
+    let mut source = fs::File::open(path)?;
+    let mut digest = Sha512::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let length = source.read(&mut buffer)?;
+        if length == 0 {
+            break;
+        }
+        digest.update(&buffer[..length]);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha512::digest(bytes))
 }
