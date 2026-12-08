@@ -13,7 +13,7 @@
 - [Microsoft 应用设置与可选登录验收](#microsoft-application)
 - [验证与预览包](#validation)
 - [发行清单与命令](#release)
-- [v0.3.4 发行说明](#release-notes)
+- [v0.3.5 发行说明](#release-notes)
 - [当前功能范围](#scope)
 
 <a id="environment"></a>
@@ -212,6 +212,9 @@ CLI 通过 `ccl credentials curseforge set` 接收 CurseForge 密钥：程序会
 
 `modpack_format` 模块读取和写入 Modrinth 格式版本 1 归档，校验清单和目标路径，限制 ZIP 解压规模，并按顺序应用 `overrides/` 与客户端覆盖。`modpacks` 会事务性导入所选文件和覆盖内容，并在收据中记录整合包拥有路径的哈希。更新会把当前文件与归属哈希比较；整合包拥有的文件被修改或删除，或新路径与未托管本地内容冲突时，会停止更新，除非调用者明确授权替换。整合包或内容变更后，`instance rollback` 会恢复上一份完整实例快照，包括用户数据和存档；如果要保留较新的存档，应先备份。`content` 管理本地内容和可移植用户数据备份。备份包含用户数据与存档，但不包含游戏/加载器文件、Java 运行时或账户凭据。Modrinth 导出与备份用途不同：导出不包含存档和私有服务器列表，本地二进制文件需要明确授权重新分发。命令和安全说明见[Modrinth 整合包与实例内容](user-guide.zh-CN.md#packs)。命令及支持边界另见[加载器与实例](user-guide.zh-CN.md#loaders)。
 
+
+整合包导入与导出使用磁盘内容文件，以 64 KiB 缓冲区复制和计算哈希。`modpack_format::read_pack` 拥有一个临时目录，`PackArchive.overrides` 将内容路径映射到临时文件路径，仅在归档对象存活期间有效；`write_pack` 接受磁盘文件路径。检视只验证清单和条目元数据，不解压内容；导入时流式验证长度及 CRC。限制为单文件 8 GiB、归档及下载文件声明的内容总量 64 GiB、100,000 条目和 2 MiB 清单 JSON。CurseForge 与 MultiMC/Prism 转换同样检查单文件所需空间，并清理临时内容。
+
 <a id="maintenance"></a>
 
 ## 更新、兼容性与诊断
@@ -357,7 +360,7 @@ $env:TARGET = $target
 
 ### 开发版
 
-本文档对应 v0.3.4 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
+本文档对应 v0.3.5 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
 
 向 `dev` 推送已验证的提交即可触发 `.github/workflows/release-dev.yml`：
 
@@ -381,12 +384,28 @@ git push origin dev
 
 <a id="release-notes"></a>
 
-## v0.3.4 发行说明
+## v0.3.5 发行说明
 
-以下说明对应 v0.3.4，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
+以下说明对应 v0.3.5，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.3.4
+# CialloCraftLauncher 0.3.5
+
+本次补丁修复 CLI 与桌面应用因原先单文件 128 MiB、整包 512 MiB 限制导致的导入失败。
+
+- 将 Modrinth、CurseForge 和 MultiMC/Prism 整合包内的覆盖文件流式解压到私有临时文件。CurseForge 下载文件在转换期间保留在磁盘上，导出和文件哈希也使用固定大小缓冲区。
+- 限制放宽至单文件 8 GiB、归档与下载文件声明的内容总量 64 GiB。保留 100,000 条目限制，并将清单限制为 2 MiB；大型导出按需写入 ZIP64 条目。
+- 写入内容文件前检查剩余空间，拒绝实际大小与声明不一致的数据，失败或取消时清理临时文件。保留路径、符号链接、冲突、校验和及事务文件归属检查。
+- Modrinth 检视只读元数据，不再解压整个包。CLI 与 GUI 共用核心实现；流式取消保留 CLI 的取消错误和退出码约定。
+
+回归覆盖带中文名称、超过 128 MiB 的模组转换及事务导入、放宽后的大小边界、有界复制、取消清理、大小不符和超大清单。稳定版工作流在公开前验证并打包 Windows x64、macOS arm64 和 Linux x64。
+
+CLI 与 GUI 更新清单继续使用发行密钥的独立签名。操作系统发布者签名与 Microsoft GUI 登录可用状态保持不变。
+<!-- release-notes:end -->
+
+### v0.3.4 历史发行说明
+
+#### CialloCraftLauncher 0.3.4
 
 本次补丁修复 CLI 与桌面应用中已有 Minecraft 配置的管理及在线内容安装。
 
@@ -401,7 +420,6 @@ git push origin dev
 本地 macOS 验证：工作区与桌面测试 435 项通过、9 项忽略；前端测试 20 项、生产构建、格式检查及严格 Clippy 均通过。发行工作流还会验证并打包 Windows x64、macOS arm64 和 Linux x64。
 
 CLI 与 GUI 更新清单继续使用发行密钥的独立签名。操作系统发布者签名与 Microsoft GUI 登录可用状态保持不变。
-<!-- release-notes:end -->
 
 ### v0.3.3 历史发行说明
 
@@ -523,7 +541,7 @@ CLI 和 GUI 更新清单具有发行密钥的独立签名。安装程序不具�
 
 现有启动器配置、账户和实例元数据无需 schema 迁移即可读取。替换内容前请备份重要存档。Minecraft 真实正版账户验收仍已暂缓，CurseForge 需要用户提供获授权的 API key。托管 CI 和受控启动夹具不代表所有平台的物理机 Minecraft 验收。
 
-`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.3.4；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
+`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.3.5；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
 
 <a id="scope"></a>
 

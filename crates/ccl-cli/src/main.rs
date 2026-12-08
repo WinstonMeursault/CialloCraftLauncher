@@ -2716,14 +2716,7 @@ fn error_code(error: &Error) -> &'static str {
             ccl_core::download::DownloadError::Cancelled,
         )) => "cancelled",
         Error::Online(_) => "online_content_error",
-        Error::ImportFormat(ccl_core::import_formats::ImportFormatError::Pack(error))
-            if error.is_cancelled() =>
-        {
-            "cancelled"
-        }
-        Error::ImportFormat(ccl_core::import_formats::ImportFormatError::Download(
-            ccl_core::download::DownloadError::Cancelled,
-        )) => "cancelled",
+        Error::ImportFormat(error) if error.is_cancelled() => "cancelled",
         Error::ImportFormat(ccl_core::import_formats::ImportFormatError::Pack(
             ModpackError::Conflict { .. },
         )) => "pack_conflict",
@@ -2814,14 +2807,7 @@ fn exit_code(error: &Error) -> u8 {
             ccl_core::download::DownloadError::Cancelled,
         )) => 130,
         Error::Online(_) => 15,
-        Error::ImportFormat(ccl_core::import_formats::ImportFormatError::Pack(error))
-            if error.is_cancelled() =>
-        {
-            130
-        }
-        Error::ImportFormat(ccl_core::import_formats::ImportFormatError::Download(
-            ccl_core::download::DownloadError::Cancelled,
-        )) => 130,
+        Error::ImportFormat(error) if error.is_cancelled() => 130,
         Error::ImportFormat(ccl_core::import_formats::ImportFormatError::Pack(
             ModpackError::Conflict { .. },
         )) => 7,
@@ -2987,5 +2973,19 @@ async fn run_update(
                 json!({"ok":true,"update_status":status,"helper_pid":helper_pid,"note":"helper completes update after this process exits; inspect update status"}),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod import_cancellation_tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_streaming_import_uses_the_cancellation_exit_contract() {
+        let error = Error::ImportFormat(ccl_core::import_formats::ImportFormatError::Format(
+            ccl_core::modpack_format::FormatError::Cancelled,
+        ));
+        assert_eq!(error_code(&error), "cancelled");
+        assert_eq!(exit_code(&error), 130);
     }
 }

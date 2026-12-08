@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, OpenOptions},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -13,8 +13,9 @@ use thiserror::Error;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MAX_ENTRIES: usize = 100_000;
-const MAX_FILE_SIZE: u64 = 128 * 1024 * 1024;
-const MAX_TOTAL_SIZE: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_FILE_SIZE: u64 = 8 * 1024 * 1024 * 1024;
+pub(crate) const MAX_TOTAL_SIZE: u64 = 64 * 1024 * 1024 * 1024;
+const MAX_MANIFEST_SIZE: u64 = 2 * 1024 * 1024;
 const MANIFEST_NAME: &str = "modrinth.index.json";
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -28,12 +29,14 @@ pub enum FormatError {
     UnsafePath(String),
     #[error("invalid download URL `{url}`: {reason}")]
     InvalidUrl { url: String, reason: String },
-    #[error("archive entry `{0}` exceeds the size limit")]
+    #[error("pack size limit exceeded: {0}")]
     TooLarge(String),
     #[error("archive contains duplicate or case-colliding path `{0}`")]
     Collision(String),
     #[error("output already exists: {0}")]
     Exists(String),
+    #[error("operation cancelled")]
+    Cancelled,
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("ZIP error: {0}")]
@@ -82,11 +85,12 @@ pub enum EnvironmentValue {
     Unsupported,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PackArchive {
     pub manifest: Manifest,
     /// Files from `overrides/` with `client-overrides/` already layered on top.
-    pub overrides: BTreeMap<String, Vec<u8>>,
+    pub overrides: BTreeMap<String, PathBuf>,
+    _temporary: tempfile::TempDir,
 }
 
 impl Manifest {
@@ -137,8 +141,23 @@ impl Manifest {
         }
 
         let mut seen = HashSet::new();
+        let mut download_size = 0u64;
         for file in &self.files {
             validate_content_path(&file.path)?;
+            if file.file_size > MAX_FILE_SIZE {
+                return Err(FormatError::TooLarge(format!(
+                    "{} (8 GiB maximum)",
+                    file.path
+                )));
+            }
+            download_size = download_size
+                .checked_add(file.file_size)
+                .ok_or_else(|| FormatError::TooLarge("downloads total (64 GiB maximum)".into()))?;
+            if download_size > MAX_TOTAL_SIZE {
+                return Err(FormatError::TooLarge(
+                    "downloads total (64 GiB maximum)".into(),
+                ));
+            }
             let key = file.path.to_lowercase();
             if !seen.insert(key) {
                 return Err(FormatError::Collision(file.path.clone()));
@@ -333,15 +352,35 @@ fn validate_https_url(url: &str) -> Result<reqwest::Url, FormatError> {
 }
 
 pub fn read_pack(path: &Path) -> Result<PackArchive, FormatError> {
+    read_pack_with_context(path, None)
+}
+
+pub(crate) fn read_pack_with_context(
+    path: &Path,
+    context: Option<&crate::TaskContext>,
+) -> Result<PackArchive, FormatError> {
+    read_pack_inner(path, context, true)
+}
+
+pub(crate) fn inspect_pack(path: &Path) -> Result<Manifest, FormatError> {
+    Ok(read_pack_inner(path, None, false)?.manifest)
+}
+
+fn read_pack_inner(
+    path: &Path,
+    context: Option<&crate::TaskContext>,
+    extract: bool,
+) -> Result<PackArchive, FormatError> {
     let file = fs::File::open(path)?;
     let mut zip = ZipArchive::new(file)?;
     if zip.len() > MAX_ENTRIES {
         return Err(FormatError::Invalid("archive has too many entries".into()));
     }
+    let temporary = tempfile::tempdir()?;
     let mut names = HashSet::new();
     let mut total = 0u64;
     let mut manifest_bytes = None;
-    let mut overrides: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let mut overrides = BTreeMap::new();
     let mut client_overrides = BTreeMap::new();
     for i in 0..zip.len() {
         let entry = zip.by_index(i)?;
@@ -371,39 +410,55 @@ pub fn read_pack(path: &Path) -> Result<PackArchive, FormatError> {
         }
         let size = entry.size();
         if !is_dir && size > MAX_FILE_SIZE {
-            return Err(FormatError::TooLarge(name));
+            return Err(FormatError::TooLarge(format!("{name} (8 GiB maximum)")));
         }
         total = total
             .checked_add(size)
             .ok_or_else(|| FormatError::TooLarge(name.clone()))?;
         if total > MAX_TOTAL_SIZE {
-            return Err(FormatError::TooLarge("archive total".into()));
+            return Err(FormatError::TooLarge(
+                "archive total (64 GiB maximum)".into(),
+            ));
         }
         if is_dir {
             continue;
         }
-        let mut data = Vec::with_capacity(size as usize);
-        entry.take(MAX_FILE_SIZE + 1).read_to_end(&mut data)?;
-        if data.len() as u64 != size {
-            return Err(FormatError::Invalid(format!(
-                "entry `{name}` has inconsistent size"
-            )));
-        }
         if name == MANIFEST_NAME {
+            if size > MAX_MANIFEST_SIZE {
+                return Err(FormatError::TooLarge("manifest (2 MiB maximum)".into()));
+            }
+            let mut data = Vec::new();
+            entry.take(MAX_MANIFEST_SIZE + 1).read_to_end(&mut data)?;
+            if data.len() as u64 != size {
+                return Err(FormatError::Invalid(format!(
+                    "entry `{name}` has inconsistent size"
+                )));
+            }
             manifest_bytes = Some(data);
-        } else if let Some(relative) = name.strip_prefix("overrides/") {
-            validate_content_path(relative)?;
-            overrides.insert(relative.to_owned(), data);
-        } else if let Some(relative) = name.strip_prefix("client-overrides/") {
-            validate_content_path(relative)?;
-            client_overrides.insert(relative.to_owned(), data);
-        } else if let Some(relative) = name.strip_prefix("server-overrides/") {
-            // Server files are not installed here, but paths are still checked before ignoring them.
-            validate_content_path(relative)?;
         } else {
-            return Err(FormatError::Invalid(format!(
-                "unexpected archive entry `{name}`"
-            )));
+            let (relative, layer) = if let Some(relative) = name.strip_prefix("overrides/") {
+                (relative, 0)
+            } else if let Some(relative) = name.strip_prefix("client-overrides/") {
+                (relative, 1)
+            } else if let Some(relative) = name.strip_prefix("server-overrides/") {
+                (relative, 2)
+            } else {
+                return Err(FormatError::Invalid(format!(
+                    "unexpected archive entry `{name}`"
+                )));
+            };
+            validate_content_path(relative)?;
+            if layer != 2 {
+                let target = temporary.path().join(i.to_string());
+                if extract {
+                    extract_file(entry, &target, size, context)?;
+                }
+                if layer == 0 {
+                    overrides.insert(relative.to_owned(), target);
+                } else {
+                    client_overrides.insert(relative.to_owned(), target);
+                }
+            }
         }
     }
     let manifest: Manifest = serde_json::from_slice(
@@ -411,19 +466,42 @@ pub fn read_pack(path: &Path) -> Result<PackArchive, FormatError> {
             .ok_or_else(|| FormatError::Invalid("missing root modrinth.index.json".into()))?,
     )?;
     manifest.validate()?;
+    let download_size = manifest.files.iter().try_fold(0u64, |total, file| {
+        total
+            .checked_add(file.file_size)
+            .ok_or_else(|| FormatError::TooLarge("archive total (64 GiB maximum)".into()))
+    })?;
+    if total
+        .checked_add(download_size)
+        .is_none_or(|size| size > MAX_TOTAL_SIZE)
+    {
+        return Err(FormatError::TooLarge(
+            "archive total (64 GiB maximum)".into(),
+        ));
+    }
     validate_override_collisions(&overrides, &client_overrides)?;
     overrides.extend(client_overrides);
     validate_combined_tree(&manifest, &overrides)?;
     Ok(PackArchive {
         manifest,
         overrides,
+        _temporary: temporary,
     })
 }
 
 pub fn write_pack(
     path: &Path,
     manifest: &Manifest,
-    overrides: &BTreeMap<String, Vec<u8>>,
+    overrides: &BTreeMap<String, PathBuf>,
+) -> Result<(), FormatError> {
+    write_pack_with_context(path, manifest, overrides, None)
+}
+
+pub(crate) fn write_pack_with_context(
+    path: &Path,
+    manifest: &Manifest,
+    overrides: &BTreeMap<String, PathBuf>,
+    context: Option<&crate::TaskContext>,
 ) -> Result<(), FormatError> {
     manifest.validate()?;
     validate_combined_tree(manifest, overrides)?;
@@ -431,15 +509,23 @@ pub fn write_pack(
     let mut total = 0u64;
     for (name, data) in overrides {
         validate_content_path(name)?;
-        if data.len() as u64 > MAX_FILE_SIZE {
-            return Err(FormatError::TooLarge(name.clone()));
+        if fs::metadata(data)?.len() > MAX_FILE_SIZE {
+            return Err(FormatError::TooLarge(format!("{name} (8 GiB maximum)")));
         }
-        total += data.len() as u64;
+        total += fs::metadata(data)?.len();
     }
-    if overrides.len() + 1 > MAX_ENTRIES || total > MAX_TOTAL_SIZE {
-        return Err(FormatError::TooLarge("archive total".into()));
+    let download_size: u64 = manifest.files.iter().map(|file| file.file_size).sum();
+    if overrides.len() + 1 > MAX_ENTRIES || total + download_size > MAX_TOTAL_SIZE {
+        return Err(FormatError::TooLarge(
+            "archive total (64 GiB maximum)".into(),
+        ));
     }
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if total > fs2::available_space(parent)? {
+        return Err(FormatError::Invalid(
+            "insufficient disk space to write pack".into(),
+        ));
+    }
     let file_name = path
         .file_name()
         .ok_or_else(|| FormatError::Invalid("output path has no file name".into()))?
@@ -469,11 +555,20 @@ pub fn write_pack(
         let mut writer = ZipWriter::new(temp_file.take().expect("temporary file allocated"));
         let options =
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let manifest_bytes = serde_json::to_vec_pretty(manifest)?;
+        if manifest_bytes.len() as u64 > MAX_MANIFEST_SIZE {
+            return Err(FormatError::TooLarge("manifest (2 MiB maximum)".into()));
+        }
         writer.start_file(MANIFEST_NAME, options)?;
-        writer.write_all(&serde_json::to_vec_pretty(manifest)?)?;
+        writer.write_all(&manifest_bytes)?;
         for (name, data) in overrides {
-            writer.start_file(format!("overrides/{name}"), options)?;
-            writer.write_all(data)?;
+            let source = fs::File::open(data)?;
+            let size = source.metadata()?.len();
+            writer.start_file(
+                format!("overrides/{name}"),
+                options.large_file(size > u32::MAX as u64),
+            )?;
+            stream_exact(source, &mut writer, size, context)?;
         }
         let file = writer.finish()?;
         file.sync_all()?;
@@ -490,6 +585,59 @@ pub fn write_pack(
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+/// Copy with bounded memory and verify both truncated and oversized ZIP payloads.
+pub(crate) fn stream_exact(
+    mut source: impl Read,
+    mut target: impl Write,
+    size: u64,
+    context: Option<&crate::TaskContext>,
+) -> Result<(), FormatError> {
+    if size > MAX_FILE_SIZE {
+        return Err(FormatError::TooLarge("file (8 GiB maximum)".into()));
+    }
+    let mut remaining = size;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        if context.is_some_and(|ctx| ctx.cancellation.is_cancelled()) {
+            return Err(FormatError::Cancelled);
+        }
+        let length = buffer.len().min(remaining.saturating_add(1) as usize);
+        let read = source.read(&mut buffer[..length])?;
+        if read == 0 {
+            if remaining != 0 {
+                return Err(FormatError::Invalid("entry has inconsistent size".into()));
+            }
+            return Ok(());
+        }
+        if read as u64 > remaining {
+            return Err(FormatError::Invalid("entry has inconsistent size".into()));
+        }
+        target.write_all(&buffer[..read])?;
+        remaining -= read as u64;
+    }
+}
+
+pub(crate) fn extract_file(
+    source: impl Read,
+    path: &Path,
+    size: u64,
+    context: Option<&crate::TaskContext>,
+) -> Result<(), FormatError> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if size > fs2::available_space(parent)? {
+        return Err(FormatError::Invalid(format!(
+            "insufficient disk space to extract {} (requires {size} bytes)",
+            path.display()
+        )));
+    }
+    let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let result = stream_exact(source, file, size, context);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
     }
     result
 }
@@ -514,9 +662,9 @@ fn validate_file_tree<'a>(paths: impl Iterator<Item = &'a str>) -> Result<(), Fo
     Ok(())
 }
 
-fn validate_combined_tree(
+fn validate_combined_tree<T>(
     manifest: &Manifest,
-    overrides: &BTreeMap<String, Vec<u8>>,
+    overrides: &BTreeMap<String, T>,
 ) -> Result<(), FormatError> {
     let paths: HashSet<&str> = manifest
         .files
@@ -528,8 +676,8 @@ fn validate_combined_tree(
 }
 
 fn validate_override_collisions(
-    a: &BTreeMap<String, Vec<u8>>,
-    b: &BTreeMap<String, Vec<u8>>,
+    a: &BTreeMap<String, PathBuf>,
+    b: &BTreeMap<String, PathBuf>,
 ) -> Result<(), FormatError> {
     let mut keys: HashMap<String, String> =
         a.keys().map(|s| (s.to_lowercase(), s.clone())).collect();
@@ -676,7 +824,58 @@ mod tests {
         ]);
         // Same path in layers is a valid replacement.
         let archive = read_pack_bytes(&bytes).unwrap();
-        assert_eq!(archive.overrides["options.txt"], b"client");
+        assert_eq!(
+            fs::read(&archive.overrides["options.txt"]).unwrap(),
+            b"client"
+        );
+    }
+
+    #[test]
+    fn streamed_extraction_rejects_mismatches_cancels_and_removes_partial_files() {
+        use crate::{CancellationToken, TaskContext};
+        use std::io::Cursor;
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("partial");
+        for (bytes, size) in [(vec![1], 2), (vec![1, 2], 1)] {
+            assert!(extract_file(Cursor::new(bytes), &target, size, None).is_err());
+            assert!(!target.exists());
+        }
+        struct CancellingReader(crate::CancellationToken);
+        impl Read for CancellingReader {
+            fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+                assert!(bytes.len() <= 64 * 1024);
+                bytes.fill(7);
+                self.0.cancel();
+                Ok(bytes.len())
+            }
+        }
+        let token = CancellationToken::default();
+        let context = TaskContext::new(token.clone(), std::sync::Arc::new(|_| {}));
+        assert!(matches!(
+            extract_file(CancellingReader(token), &target, 256 * 1024, Some(&context)),
+            Err(FormatError::Cancelled)
+        ));
+        assert!(!target.exists());
+        let available = fs2::available_space(directory.path()).unwrap();
+        let error = extract_file(Cursor::new([]), &target, available + 1, None).unwrap_err();
+        assert!(error.to_string().contains("insufficient disk space"));
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn oversized_modrinth_manifest_is_rejected_and_temporary_overrides_are_owned() {
+        let bytes = make_zip(&[(MANIFEST_NAME, &vec![b' '; MAX_MANIFEST_SIZE as usize + 1])]);
+        assert!(matches!(
+            read_pack_bytes(&bytes),
+            Err(FormatError::TooLarge(_))
+        ));
+        let json = serde_json::to_vec(&manifest(vec![])).unwrap();
+        let bytes = make_zip(&[(MANIFEST_NAME, &json), ("overrides/options.txt", b"data")]);
+        let pack = read_pack_bytes(&bytes).unwrap();
+        let path = pack.overrides["options.txt"].clone();
+        assert_eq!(fs::read(&path).unwrap(), b"data");
+        drop(pack);
+        assert!(!path.exists());
     }
 
     #[test]
@@ -687,14 +886,16 @@ mod tests {
         ));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pack.mrpack");
-        let overrides = [("options.txt".into(), b"ok".to_vec())].into();
+        let source = dir.join("source.txt");
+        fs::write(&source, b"ok").unwrap();
+        let overrides = [("options.txt".into(), source)].into();
         write_pack(&path, &manifest(vec![pack_file("mods/a.jar")]), &overrides).unwrap();
         assert!(matches!(
             write_pack(&path, &manifest(vec![]), &BTreeMap::new()),
             Err(FormatError::Exists(_))
         ));
         let loaded = read_pack(&path).unwrap();
-        assert_eq!(loaded.overrides, overrides);
+        assert_eq!(fs::read(&loaded.overrides["options.txt"]).unwrap(), b"ok");
         fs::remove_dir_all(dir).unwrap();
     }
 

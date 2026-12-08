@@ -1,6 +1,6 @@
 [package]
 name = "ccl-core"
-version = "0.3.4"
+version = "0.3.5"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -19,6 +19,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
+tempfile = "3.27.0"
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
