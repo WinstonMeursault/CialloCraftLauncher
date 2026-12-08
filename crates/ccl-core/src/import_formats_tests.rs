@@ -48,10 +48,16 @@ fn nested_prism_export_preserves_worlds_options_and_configuration() {
         ("Example/instance.cfg", b"PreLaunchCommand=do-not-run"),
     ]);
     let output = f.0.join("converted.mrpack");
-    convert_multimc(&input, &output).unwrap();
+    convert_multimc(&input, &output, None).unwrap();
     let pack = modpack_format::read_pack(&output).unwrap();
-    assert_eq!(pack.overrides["saves/World/level.dat"], b"world");
-    assert_eq!(pack.overrides["options.txt"], b"music:0");
+    assert_eq!(
+        fs::read(&pack.overrides["saves/World/level.dat"]).unwrap(),
+        b"world"
+    );
+    assert_eq!(
+        fs::read(&pack.overrides["options.txt"]).unwrap(),
+        b"music:0"
+    );
     assert_eq!(pack.overrides.len(), 3);
     assert_eq!(
         ImportFormatService::inspect(&input).unwrap()["format"],
@@ -63,7 +69,7 @@ fn unsupported_custom_component_is_not_silently_ignored() {
     let f = Fixture::new();
     let input=f.archive(&[("mmc-pack.json",br#"{"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"custom.patch","version":"1"}]}"#)]);
     let output = f.0.join("out.mrpack");
-    assert!(convert_multimc(&input, &output).is_err());
+    assert!(convert_multimc(&input, &output, None).is_err());
     assert!(!output.exists());
 }
 #[test]
@@ -103,7 +109,10 @@ async fn curseforge_overrides_only_pack_converts_without_key_and_optional_files_
     .unwrap();
     let pack = modpack_format::read_pack(&output).unwrap();
     assert_eq!(pack.manifest.dependencies["neoforge"], "21.1.234");
-    assert_eq!(pack.overrides["config/settings.json"], b"{}");
+    assert_eq!(
+        fs::read(&pack.overrides["config/settings.json"]).unwrap(),
+        b"{}"
+    );
 }
 #[tokio::test]
 async fn curseforge_required_remote_files_need_owner_key_before_contacting_api() {
@@ -383,29 +392,55 @@ fn archive_preflight_bounds_declared_sizes_before_payload_reads_and_allows_dot_m
     assert!(validate_archive_entry_count(100_000).is_ok());
     assert!(validate_archive_entry_count(100_001).is_err());
     let mut total = 0;
-    assert!(add_archive_size(&mut total, 128 * 1024 * 1024, "a").is_ok());
-    assert!(add_archive_size(&mut total, 128 * 1024 * 1024, "b").is_ok());
-    assert!(add_archive_size(&mut total, 128 * 1024 * 1024, "c").is_ok());
-    assert!(add_archive_size(&mut total, 128 * 1024 * 1024, "d").is_ok());
-    assert!(add_archive_size(&mut total, 1, "e").is_err());
+    assert!(add_archive_size(&mut total, 8 * 1024 * 1024 * 1024, "large.jar").is_ok());
+    assert!(add_archive_size(&mut total, 8 * 1024 * 1024 * 1024 + 1, "too-large.jar").is_err());
+    total = 64 * 1024 * 1024 * 1024;
+    assert!(add_archive_size(&mut total, 1, "overflow").is_err());
+}
+
+#[tokio::test]
+async fn prism_large_unicode_override_streams_past_the_old_limit() {
     let f = Fixture::new();
     let path = f.0.join("large.zip");
     let mut zip = ZipWriter::new(fs::File::create(&path).unwrap());
-    zip.start_file("mmc-pack.json", SimpleFileOptions::default())
-        .unwrap();
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file("mmc-pack.json", options).unwrap();
     zip.write_all(MMC).unwrap();
-    zip.start_file("large.bin", SimpleFileOptions::default())
+    zip.start_file("minecraft/mods/[中世纪音乐]large.jar", options)
         .unwrap();
-    let chunk = vec![0u8; 64 * 1024];
+    let chunk = [7u8; 64 * 1024];
     for _ in 0..2049 {
         zip.write_all(&chunk).unwrap();
     }
     zip.finish().unwrap();
-    let error = match checked_archive(&path) {
-        Ok(_) => panic!("oversized entry unexpectedly accepted"),
-        Err(error) => error,
-    };
-    assert!(error.to_string().contains("128 MiB"));
+    let output = f.0.join("converted.mrpack");
+    convert_multimc(&path, &output, None).unwrap();
+    let pack = modpack_format::read_pack(&output).unwrap();
+    assert!(pack.overrides.contains_key("mods/[中世纪音乐]large.jar"));
+    let mut archive = ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
+    let mut reader = archive
+        .by_name("overrides/mods/[中世纪音乐]large.jar")
+        .unwrap();
+    assert_eq!(reader.size(), 2049 * 64 * 1024);
+    let mut actual = [0u8; 64 * 1024];
+    for _ in 0..2049 {
+        std::io::Read::read_exact(&mut reader, &mut actual).unwrap();
+        assert_eq!(actual, chunk);
+    }
+    drop(reader);
+    drop(archive);
+    drop(pack);
+    let service = ImportFormatService::new_prepared(f.0.join("root"), DownloadConfig::default());
+    let installed = service
+        .import_new("large", &path, &ImportOptionsExt::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        fs::metadata(installed.game_directory.join("mods/[中世纪音乐]large.jar"))
+            .unwrap()
+            .len(),
+        2049 * 64 * 1024
+    );
 }
 
 #[test]

@@ -4,7 +4,7 @@ use crate::{
     CancellationToken, TaskContext,
     config::DownloadConfig,
     instances::InstanceService,
-    modpack_format::{Environment, EnvironmentValue, PackArchive, PackFile},
+    modpack_format::{Environment, EnvironmentValue, PackFile},
 };
 use std::{
     fs,
@@ -65,7 +65,14 @@ fn pack(
         files: Vec::new(),
         dependencies: [("minecraft".into(), "1.21.1".into())].into(),
     };
-    modpack_format::write_pack(&path, &manifest, &overrides.into_iter().collect()).unwrap();
+    let temporary = tempfile::tempdir().unwrap();
+    let mut files = BTreeMap::new();
+    for (index, (name, bytes)) in overrides.into_iter().enumerate() {
+        let target = temporary.path().join(index.to_string());
+        fs::write(&target, bytes).unwrap();
+        files.insert(name, target);
+    }
+    modpack_format::write_pack(&path, &manifest, &files).unwrap();
     path
 }
 
@@ -125,7 +132,10 @@ async fn exports_an_ordinary_managed_instance_with_loader_dependencies() {
     let manifest = service.export("ordinary", &output, true).unwrap();
     assert_eq!(manifest.dependencies["fabric-loader"], "0.20.1");
     let parsed = modpack_format::read_pack(&output).unwrap();
-    assert_eq!(parsed.overrides["mods/local.jar"], b"local binary");
+    assert_eq!(
+        fs::read(&parsed.overrides["mods/local.jar"]).unwrap(),
+        b"local binary"
+    );
     assert!(parsed.manifest.files.is_empty());
     for (kind, profile, key, release) in [
         (LoaderKind::Forge, "1.21.1-forge-52.1.0", "forge", "52.1.0"),
@@ -190,7 +200,10 @@ async fn export_embeds_edited_configuration_and_excludes_private_remote_paths() 
     service.export("privacy", &output, false).unwrap();
     let exported = modpack_format::read_pack(&output).unwrap();
     assert!(exported.manifest.files.is_empty());
-    assert_eq!(exported.overrides["config/a.txt"], b"edited configuration");
+    assert_eq!(
+        fs::read(&exported.overrides["config/a.txt"]).unwrap(),
+        b"edited configuration"
+    );
     assert!(
         exported
             .overrides
@@ -612,14 +625,19 @@ async fn export_roundtrips_and_requires_explicit_local_binary_redistribution() {
 
     let output = temp.path().join("exported.mrpack");
     let exported = service.export("export", &output, true).unwrap();
-    let PackArchive {
-        manifest,
-        overrides,
-    } = modpack_format::read_pack(&output).unwrap();
+    let pack = modpack_format::read_pack(&output).unwrap();
+    let manifest = &pack.manifest;
+    let overrides = &pack.overrides;
     assert_eq!(manifest.version_id, exported.version_id);
     assert_eq!(manifest.dependencies["minecraft"], "1.21.1");
-    assert_eq!(overrides["config/settings.txt"], b"value=7");
-    assert_eq!(overrides["mods/local.jar"], b"local mod bytes");
+    assert_eq!(
+        fs::read(&overrides["config/settings.txt"]).unwrap(),
+        b"value=7"
+    );
+    assert_eq!(
+        fs::read(&overrides["mods/local.jar"]).unwrap(),
+        b"local mod bytes"
+    );
 }
 
 #[tokio::test]

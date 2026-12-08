@@ -28,6 +28,8 @@ static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 pub enum ImportFormatError {
     #[error("unsupported or invalid import archive: {0}")]
     Invalid(String),
+    #[error(transparent)]
+    Format(#[from] modpack_format::FormatError),
     #[error("archive I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("archive ZIP error: {0}")]
@@ -49,6 +51,7 @@ impl ImportFormatError {
         match self {
             Self::Cancelled | Self::Download(crate::download::DownloadError::Cancelled) => true,
             Self::Pack(error) => error.is_cancelled(),
+            Self::Format(modpack_format::FormatError::Cancelled) => true,
             _ => false,
         }
     }
@@ -260,7 +263,7 @@ impl ImportFormatService {
                     )
                     .await?
                 }
-                ArchiveKind::MultiMc => convert_multimc(archive, &temp)?,
+                ArchiveKind::MultiMc => convert_multimc(archive, &temp, context.as_ref())?,
             }
             let service = self.modpack_service()?;
             let import_options = ImportOptions {
@@ -427,16 +430,16 @@ fn validate_archive_entry_count(count: usize) -> Result<(), ImportFormatError> {
     }
 }
 fn add_archive_size(total: &mut u64, size: u64, name: &str) -> Result<(), ImportFormatError> {
-    if size > 128 * 1024 * 1024 {
+    if size > modpack_format::MAX_FILE_SIZE {
         return Err(ImportFormatError::Invalid(format!(
-            "entry {name} exceeds 128 MiB"
+            "entry {name} exceeds 8 GiB"
         )));
     }
     *total = total
         .checked_add(size)
         .ok_or_else(|| ImportFormatError::Invalid("archive size overflow".into()))?;
-    if *total > 512 * 1024 * 1024 {
-        return Err(ImportFormatError::Invalid("archive exceeds 512 MiB".into()));
+    if *total > modpack_format::MAX_TOTAL_SIZE {
+        return Err(ImportFormatError::Invalid("archive exceeds 64 GiB".into()));
     }
     Ok(())
 }
@@ -675,8 +678,17 @@ async fn convert_curseforge(
     };
     modpack_format::validate_content_path(&format!("config/{overrides_dir}"))
         .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
-    let mut overrides = read_overrides(&mut zip, &format!("{prefix}{overrides_dir}"))?;
-    let mut total = overrides.values().map(|v| v.len() as u64).sum::<u64>();
+    let temporary = tempfile::tempdir()?;
+    let mut overrides = read_overrides(
+        &mut zip,
+        &format!("{prefix}{overrides_dir}"),
+        temporary.path(),
+        context.as_ref(),
+    )?;
+    let mut total = 0;
+    for file in overrides.values() {
+        add_archive_size(&mut total, fs::metadata(file)?.len(), "overrides")?;
+    }
     for f in source.files {
         if !f.required && !options.include_optional {
             continue;
@@ -702,18 +714,10 @@ async fn convert_curseforge(
         let url=detail.data.download_url.ok_or_else(||ImportFormatError::Invalid(format!("CurseForge file {} is not directly downloadable; download it manually and add it to the instance",detail.data.file_name)))?;
         modpack_format::validate_download_url(&url, &download_hosts)
             .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
-        if detail.data.file_length > 128 * 1024 * 1024 {
-            return Err(ImportFormatError::Invalid(format!(
-                "CurseForge file {} exceeds the 128 MiB import limit",
-                detail.data.file_name
-            )));
-        }
-        total = total
-            .checked_add(detail.data.file_length)
-            .ok_or_else(|| ImportFormatError::Invalid("import size overflow".into()))?;
-        if total > 512 * 1024 * 1024 {
+        add_archive_size(&mut total, detail.data.file_length, &detail.data.file_name)?;
+        if detail.data.file_length > fs2::available_space(temporary.path())? {
             return Err(ImportFormatError::Invalid(
-                "import exceeds 512 MiB total".into(),
+                "insufficient disk space for CurseForge download".into(),
             ));
         }
         let sha1 = detail
@@ -728,11 +732,7 @@ async fn convert_curseforge(
                     detail.data.file_name
                 ))
             })?;
-        let download_path = std::env::temp_dir().join(format!(
-            "ccl-cf-{}-{}.part",
-            std::process::id(),
-            TEMP_ID.fetch_add(1, Ordering::Relaxed)
-        ));
+        let download_path = temporary.path().join(format!("download-{}", f.file_id));
         let mut request = DownloadRequest::new(vec![url.clone()], &download_path)
             .with_sha1(sha1)
             .with_size(detail.data.file_length)
@@ -743,17 +743,11 @@ async fn convert_curseforge(
             request = request.with_task_context(ctx.clone());
         }
         check_cancelled(context.as_ref())?;
-        let download_result = downloader.download(request).await;
-        if let Err(error) = download_result {
-            let _ = fs::remove_file(&download_path);
-            return Err(error.into());
-        }
-        let bytes = fs::read(&download_path)?;
-        let _ = fs::remove_file(&download_path);
+        downloader.download(request).await?;
         let rel = format!("mods/{}", detail.data.file_name);
         modpack_format::validate_content_path(&rel)
             .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
-        if overrides.insert(rel.clone(), bytes).is_some() {
+        if overrides.insert(rel.clone(), download_path).is_some() {
             return Err(ImportFormatError::Invalid(format!(
                 "duplicate CurseForge override path `{rel}`"
             )));
@@ -770,8 +764,7 @@ async fn convert_curseforge(
         files: Vec::new(),
         dependencies,
     };
-    modpack_format::write_pack(output, &manifest, &overrides)
-        .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
+    modpack_format::write_pack_with_context(output, &manifest, &overrides, context.as_ref())?;
     Ok(())
 }
 
@@ -797,7 +790,9 @@ fn parse_cf_loader(id: &str) -> Result<(&'static str, &str), ImportFormatError> 
 fn read_overrides(
     zip: &mut ZipArchive<fs::File>,
     prefix: &str,
-) -> Result<BTreeMap<String, Vec<u8>>, ImportFormatError> {
+    directory: &Path,
+    context: Option<&TaskContext>,
+) -> Result<BTreeMap<String, PathBuf>, ImportFormatError> {
     let prefix = if prefix.is_empty() {
         "overrides".to_string()
     } else {
@@ -815,19 +810,10 @@ fn read_overrides(
         }
         modpack_format::validate_content_path(path)
             .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
-        if entry.size() > 128 * 1024 * 1024 {
-            return Err(ImportFormatError::Invalid(format!(
-                "override `{path}` exceeds size limit"
-            )));
-        }
-        let mut bytes = Vec::new();
-        entry.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > 128 * 1024 * 1024 {
-            return Err(ImportFormatError::Invalid(
-                "entry exceeds actual read limit".into(),
-            ));
-        }
-        result.insert(path.into(), bytes);
+        let target = directory.join(format!("override-{i}"));
+        let size = entry.size();
+        modpack_format::extract_file(entry, &target, size, context)?;
+        result.insert(path.into(), target);
     }
     Ok(result)
 }
@@ -841,7 +827,11 @@ struct MmcComponent {
     uid: String,
     version: String,
 }
-fn convert_multimc(input: &Path, output: &Path) -> Result<(), ImportFormatError> {
+fn convert_multimc(
+    input: &Path,
+    output: &Path,
+    context: Option<&TaskContext>,
+) -> Result<(), ImportFormatError> {
     let (mut zip, prefix) = checked_archive(input)?;
     let raw = read_json_entry(&mut zip, &format!("{prefix}mmc-pack.json"))?;
     let pack: MmcPack = serde_json::from_slice(&raw)?;
@@ -881,6 +871,7 @@ fn convert_multimc(input: &Path, output: &Path) -> Result<(), ImportFormatError>
             "multiple loader components are unsupported".into(),
         ));
     }
+    let temporary = tempfile::tempdir()?;
     let mut overrides = BTreeMap::new();
     for i in 0..zip.len() {
         let entry = zip.by_index(i)?;
@@ -916,19 +907,10 @@ fn convert_multimc(input: &Path, output: &Path) -> Result<(), ImportFormatError>
         }
         modpack_format::validate_content_path(rel)
             .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
-        if entry.size() > 128 * 1024 * 1024 {
-            return Err(ImportFormatError::Invalid(format!(
-                "file `{rel}` exceeds size limit"
-            )));
-        }
-        let mut bytes = Vec::new();
-        entry.take(128 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-        if bytes.len() > 128 * 1024 * 1024 {
-            return Err(ImportFormatError::Invalid(
-                "entry exceeds actual read limit".into(),
-            ));
-        }
-        overrides.insert(rel.into(), bytes);
+        let target = temporary.path().join(i.to_string());
+        let size = entry.size();
+        modpack_format::extract_file(entry, &target, size, context)?;
+        overrides.insert(rel.into(), target);
     }
     let manifest = Manifest {
         format_version: 1,
@@ -939,8 +921,7 @@ fn convert_multimc(input: &Path, output: &Path) -> Result<(), ImportFormatError>
         files: Vec::new(),
         dependencies: deps,
     };
-    modpack_format::write_pack(output, &manifest, &overrides)
-        .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
+    modpack_format::write_pack_with_context(output, &manifest, &overrides, context)?;
     Ok(())
 }
 
@@ -969,12 +950,18 @@ mod tests {
             .unwrap();
         zip.write_all(b"enabled=true").unwrap();
         zip.finish().unwrap();
-        convert_multimc(&input, &output).unwrap();
+        convert_multimc(&input, &output, None).unwrap();
         let result = modpack_format::read_pack(&output).unwrap();
         assert_eq!(result.manifest.dependencies["minecraft"], "1.20.1");
         assert_eq!(result.manifest.dependencies["fabric-loader"], "0.15.11");
-        assert_eq!(result.overrides["mods/example.jar"], b"fixture mod");
-        assert_eq!(result.overrides["config/example.toml"], b"enabled=true");
+        assert_eq!(
+            fs::read(&result.overrides["mods/example.jar"]).unwrap(),
+            b"fixture mod"
+        );
+        assert_eq!(
+            fs::read(&result.overrides["config/example.toml"]).unwrap(),
+            b"enabled=true"
+        );
         let _ = fs::remove_file(input);
         let _ = fs::remove_file(output);
     }

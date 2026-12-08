@@ -13,7 +13,7 @@
 - [Microsoft application setup and optional sign-in validation](#microsoft-application)
 - [Validation and preview packages](#validation)
 - [Release checklist and commands](#release)
-- [v0.3.4 release notes](#release-notes)
+- [v0.3.5 release notes](#release-notes)
 - [Current feature scope](#scope)
 
 <a id="environment"></a>
@@ -208,6 +208,9 @@ The CLI accepts a CurseForge key through `ccl credentials curseforge set`, which
 
 The `modpack_format` module reads and writes Modrinth format version 1 archives, validates manifest fields and destination paths, limits ZIP expansion, and applies `overrides/` with client overrides layered on top. `modpacks` imports selected files and overrides transactionally and stores a receipt with hashes of pack-owned paths. Updates compare current files with those ownership hashes and stop on modified/deleted owned files or collisions with unowned local data unless the caller explicitly authorizes replacement. After a pack or content change, `instance rollback` restores the prior full instance snapshot, including userdata and saves; users should back up first when they need to retain newer saves. `content` manages local content and portable userdata backups. Backups include user data and saves but exclude game/loader files, Java runtimes, and account credentials. Modrinth exports are separate: they exclude saves and private server lists, and local binary files require explicit redistribution authorization. See [Modrinth packs and instance content](user-guide.en.md#packs) for the commands and safety details.
 
+
+Pack import and export use disk-backed payloads with 64 KiB copy/hash buffers. `modpack_format::read_pack` owns a temporary directory; its `PackArchive.overrides` maps content paths to temporary file paths, valid while the archive object lives. `write_pack` accepts disk-file paths. The inspector validates manifest and entry metadata without extracting payloads; import checks payload length/CRC while streaming. Limits are 8 GiB per file, 64 GiB total declared archive/download content, 100,000 entries and 2 MiB manifest JSON. Per-file free-space checks and temporary cleanup also apply to CurseForge and MultiMC/Prism conversion.
+
 <a id="maintenance"></a>
 
 ## Updates, compatibility and diagnostics
@@ -353,7 +356,7 @@ An ordinary local build has an unpublished commit identity unless the release bu
 
 ### Developer builds
 
-These guides target the v0.3.4 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
+These guides target the v0.3.5 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
 
 Push a validated commit to `dev` to start `.github/workflows/release-dev.yml`:
 
@@ -377,12 +380,28 @@ The workflow requires the tested commit to remain the current `dev` tip while al
 
 <a id="release-notes"></a>
 
-## v0.3.4 release notes
+## v0.3.5 release notes
 
-These notes target v0.3.4 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
+These notes target v0.3.5 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.3.4
+# CialloCraftLauncher 0.3.5
+
+This patch fixes import failures caused by the previous 128 MiB per-file and 512 MiB pack limits, across the CLI and desktop app.
+
+- Stream embedded overrides in Modrinth, CurseForge and MultiMC/Prism packs to private temporary files. Keep CurseForge downloads on disk during conversion, and stream pack export and file hashing with bounded buffers.
+- Raise limits to 8 GiB per file and 64 GiB total declared archive/download content. Preserve the 100,000-entry limit and enforce a 2 MiB manifest limit. Emit ZIP64 entries when needed for large exports.
+- Check free space before writing payload files, reject actual/declaration size mismatches, and clean temporary files on failure or cancellation. Preserve path, symlink, collision, checksum and transactional ownership checks.
+- Inspect Modrinth metadata without extracting the entire pack. CLI and GUI share the same core implementation; streaming cancellation keeps the CLI cancellation error/exit contract.
+
+Regression coverage includes a Unicode-named mod larger than 128 MiB through conversion and transactional import, relaxed size boundaries, bounded copying, cancellation cleanup, inconsistent sizes and oversized manifests. The stable workflow validates and packages Windows x64, macOS arm64 and Linux x64 before publication.
+
+CLI and GUI update manifests retain detached release-key signatures. OS publisher signing and Microsoft GUI sign-in availability are unchanged.
+<!-- release-notes:end -->
+
+### v0.3.4 historical release notes
+
+#### CialloCraftLauncher 0.3.4
 
 This patch fixes management of existing Minecraft profiles and online content installation across the CLI and desktop app.
 
@@ -397,7 +416,6 @@ This patch fixes management of existing Minecraft profiles and online content in
 Local macOS validation: 435 workspace/desktop tests passed, 9 ignored; 20 frontend tests, production build, formatting and strict Clippy passed. The release workflow additionally validates and packages Windows x64, macOS arm64 and Linux x64.
 
 CLI and GUI update manifests retain detached release-key signatures. OS publisher signing and Microsoft GUI sign-in availability are unchanged.
-<!-- release-notes:end -->
 
 ### v0.3.3 historical release notes
 
@@ -519,7 +537,7 @@ Packages cover Windows x86_64 (CLI ZIP / GUI NSIS), macOS arm64 (CLI ZIP / GUI D
 
 Existing launcher configuration, accounts and instance metadata remain readable without a schema migration. Back up important worlds before operations that replace content. Genuine-account Minecraft acceptance remains deferred, and CurseForge requires a user-supplied authorized API key. Hosted CI and controlled launch fixtures do not establish physical Minecraft acceptance on every platform.
 
-`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.3.4; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
+`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.3.5; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
 
 <a id="scope"></a>
 

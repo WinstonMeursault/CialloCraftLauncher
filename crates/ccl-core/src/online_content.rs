@@ -489,7 +489,9 @@ impl OnlineContentService {
                     total = total
                         .checked_add(file.size)
                         .ok_or_else(|| OnlineError::Invalid("download size overflow".into()))?;
-                    if file.size > 128 * 1024 * 1024 || total > 512 * 1024 * 1024 {
+                    if file.size > crate::modpack_format::MAX_FILE_SIZE
+                        || total > crate::modpack_format::MAX_TOTAL_SIZE
+                    {
                         return Err(OnlineError::Invalid(
                             "selected content exceeds download limits".into(),
                         ));
