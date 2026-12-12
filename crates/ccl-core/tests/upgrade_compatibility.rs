@@ -165,3 +165,44 @@ fn oversized_metadata_is_refused() {
     assert!(report.items.iter().any(|i| i.format == "launcher_config" && i.status == CompatibilityStatus::Incompatible));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn current_online_receipts_and_pending_creates_do_not_block_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cfg = root.join("config.json");
+    let instance = root.join(".ccl/instances/fixture");
+    let meta = instance.join("game/.ccl");
+    fs::create_dir_all(&meta).unwrap();
+    write_instance_metadata(&instance);
+    let path = meta.join("online-content.json");
+    for name in [
+        "old.jar",
+        "mods/a.jar",
+        "resourcepacks/a.zip",
+        "shaderpacks/a.zip",
+        "mods/b.zip",
+    ] {
+        let data =
+            serde_json::json!({"schema":1,"versions":[],"owned_files":{(name):"a".repeat(128)}})
+                .to_string();
+        fs::write(&path, &data).unwrap();
+        assert_eq!(
+            inspect_compatibility(&cfg, root).compatible,
+            name != "mods/b.zip",
+            "{name}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), data);
+    }
+    let mut large = String::from(r#"{"schema":1,"versions":[],"owned_files":{}}"#);
+    large.push_str(&" ".repeat(2 * 1024 * 1024));
+    fs::write(&path, large).unwrap();
+    assert!(inspect_compatibility(&cfg, root).compatible);
+    fs::remove_file(path).unwrap();
+    let pending = root.join(".ccl/instances/new/.stage/.ccl");
+    fs::create_dir_all(&pending).unwrap();
+    fs::write(pending.join("pack-request.json"), "a".repeat(128)).unwrap();
+    assert!(inspect_compatibility(&cfg, root).compatible);
+    fs::write(root.join(".ccl/instances/new/unrelated"), "data").unwrap();
+    assert!(!inspect_compatibility(&cfg, root).compatible);
+}
