@@ -1020,6 +1020,21 @@ fn recover_instance(instance: &Path) -> InstanceResult<()> {
     Ok(())
 }
 
+pub(crate) fn pending_pack_create(instance: &Path) -> bool {
+    let stage = instance.join(".stage");
+    let marker = stage.join(".ccl/pack-request.json");
+    if [&stage, &stage.join(".ccl"), &marker]
+        .iter()
+        .any(|p| reject_symlink(p).is_err())
+        || !is_resumable_pack_create(instance, &instance.join("game"), &stage, &marker, true)
+            .unwrap_or(false)
+        || !fs::metadata(&marker).is_ok_and(|m| m.len() == 128)
+    {
+        return false;
+    }
+    fs::read(marker).is_ok_and(|b| b.len() == 128 && b.iter().all(u8::is_ascii_hexdigit))
+}
+
 fn is_resumable_pack_create(
     instance: &Path,
     game: &Path,

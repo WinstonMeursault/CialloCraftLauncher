@@ -13,7 +13,7 @@
 - [Microsoft 应用设置与可选登录验收](#microsoft-application)
 - [验证与预览包](#validation)
 - [发行清单与命令](#release)
-- [v0.3.5 发行说明](#release-notes)
+- [v0.3.6 发行说明](#release-notes)
 - [当前功能范围](#scope)
 
 <a id="environment"></a>
@@ -360,7 +360,7 @@ $env:TARGET = $target
 
 ### 开发版
 
-本文档对应 v0.3.5 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
+本文档对应 v0.3.6 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
 
 向 `dev` 推送已验证的提交即可触发 `.github/workflows/release-dev.yml`：
 
@@ -384,12 +384,19 @@ git push origin dev
 
 <a id="release-notes"></a>
 
-## v0.3.5 发行说明
+## v0.3.6 发行说明
 
-以下说明对应 v0.3.5，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
+以下说明对应 v0.3.6，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.3.5
+# CialloCraftLauncher 0.3.6
+
+修复在线内容收据、大型整合包记录和未完成导入导致游戏库无法打开的问题。改名后可恢复旧配置快照。新备份的清单限制为 32 MiB。清单超过 32 MiB 且不超过 128 MiB 的历史备份仅可恢复到没有用户数据的实例。
+<!-- release-notes:end -->
+
+### v0.3.5 历史发行说明
+
+#### CialloCraftLauncher 0.3.5
 
 本次补丁修复 CLI 与桌面应用因原先单文件 128 MiB、整包 512 MiB 限制导致的导入失败。
 
@@ -401,7 +408,7 @@ git push origin dev
 回归覆盖带中文名称、超过 128 MiB 的模组转换及事务导入、放宽后的大小边界、有界复制、取消清理、大小不符和超大清单。稳定版工作流在公开前验证并打包 Windows x64、macOS arm64 和 Linux x64。
 
 CLI 与 GUI 更新清单继续使用发行密钥的独立签名。操作系统发布者签名与 Microsoft GUI 登录可用状态保持不变。
-<!-- release-notes:end -->
+
 
 ### v0.3.4 历史发行说明
 
@@ -541,7 +548,7 @@ CLI 和 GUI 更新清单具有发行密钥的独立签名。安装程序不具�
 
 现有启动器配置、账户和实例元数据无需 schema 迁移即可读取。替换内容前请备份重要存档。Minecraft 真实正版账户验收仍已暂缓，CurseForge 需要用户提供获授权的 API key。托管 CI 和受控启动夹具不代表所有平台的物理机 Minecraft 验收。
 
-`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.3.5；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
+`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.3.6；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
 
 <a id="scope"></a>
 

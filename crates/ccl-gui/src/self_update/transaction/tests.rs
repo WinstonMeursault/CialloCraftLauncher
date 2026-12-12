@@ -1,28 +1,19 @@
 use super::*;
 use flate2::{Compression, write::GzEncoder};
-use std::{
-    collections::BTreeMap,
-    io::Cursor,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::BTreeMap, io::Cursor};
 
-struct Temp(PathBuf);
+struct Temp {
+    path: PathBuf,
+    _dir: tempfile::TempDir,
+}
 
 impl Temp {
     fn new() -> Self {
-        let unique = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("ccl-gui-transaction-test-{unique}"));
-        fs::create_dir_all(&path).unwrap();
-        Self(path.canonicalize().unwrap())
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let dir = tempfile::tempdir().unwrap();
+        Self {
+            path: dir.path().canonicalize().unwrap(),
+            _dir: dir,
+        }
     }
 }
 
@@ -64,14 +55,14 @@ fn dir() -> tar::EntryType {
 
 fn extract_fails(entries: &[(&str, tar::EntryType, &[u8], Option<&str>)]) {
     let temp = Temp::new();
-    let destination = temp.0.join("candidate.app");
+    let destination = temp.path.join("candidate.app");
     assert!(extract_app(&tar_gz(entries), &destination).is_err());
 }
 
 #[test]
 fn extracts_a_complete_application_bundle() {
     let temp = Temp::new();
-    let destination = temp.0.join("candidate.app");
+    let destination = temp.path.join("candidate.app");
     let bytes = tar_gz(&[
         ("CialloCraftLauncher.app/", dir(), b"", None),
         ("CialloCraftLauncher.app/Contents/", dir(), b"", None),
@@ -167,7 +158,7 @@ fn snapshot_rejects_symbolic_links() {
     use std::os::unix::fs::symlink;
 
     let temp = Temp::new();
-    let tree = temp.0.join("application");
+    let tree = temp.path.join("application");
     fs::create_dir(&tree).unwrap();
     fs::write(tree.join("real"), b"contents").unwrap();
     symlink(tree.join("real"), tree.join("link")).unwrap();
@@ -177,15 +168,15 @@ fn snapshot_rejects_symbolic_links() {
 #[test]
 fn bounded_file_rejects_oversized_input() {
     let temp = Temp::new();
-    let path = temp.0.join("oversized");
+    let path = temp.path.join("oversized");
     fs::write(&path, b"12345").unwrap();
     assert!(bounded_file(&path, 4).is_err());
 }
 
 fn transaction_fixture() -> (Temp, Installation, Journal, BTreeMap<String, String>) {
     let temp = Temp::new();
-    let target = temp.0.join("installed-app");
-    let state = temp.0.join("update-state");
+    let target = temp.path.join("installed-app");
+    let state = temp.path.join("update-state");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("app.bin"), b"previous application").unwrap();
     fs::create_dir(&state).unwrap();
@@ -250,7 +241,7 @@ fn restore_rejects_corrupt_backup_without_touching_target() {
 #[test]
 fn restore_leaves_user_data_outside_application_tree_untouched() {
     let (temp, install, mut journal, _) = transaction_fixture();
-    let user_data = temp.0.join("game-data");
+    let user_data = temp.path.join("game-data");
     fs::create_dir(&user_data).unwrap();
     fs::write(user_data.join("saves.dat"), b"user save").unwrap();
     let backup = install.backup(&journal);
@@ -263,7 +254,7 @@ fn restore_leaves_user_data_outside_application_tree_untouched() {
 #[test]
 fn snapshot_enforces_tree_size_bound() {
     let temp = Temp::new();
-    let tree = temp.0.join("large-tree");
+    let tree = temp.path.join("large-tree");
     fs::create_dir(&tree).unwrap();
     let file = tree.join("sparse.bin");
     File::create(&file).unwrap().set_len(MAX_TREE + 1).unwrap();
@@ -285,14 +276,14 @@ fn updater_rejects_data_inside_or_containing_the_application() {
     );
     assert!(
         install
-            .protect_data_paths(std::slice::from_ref(&temp.0))
+            .protect_data_paths(std::slice::from_ref(&temp.path))
             .is_err()
     );
     assert!(
         install
             .protect_data_paths(&[
-                temp.0.join("separate-game"),
-                temp.0.join("separate-config.json")
+                temp.path.join("separate-game"),
+                temp.path.join("separate-config.json")
             ])
             .is_ok()
     );

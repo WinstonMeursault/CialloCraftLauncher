@@ -1764,7 +1764,7 @@ fn validate_online_filename(kind: OnlineContentKind, name: &str) -> Result<(), O
     crate::modpack_format::validate_content_path(&format!("{}/{name}", kind.directory()))
         .map_err(|e| OnlineError::Invalid(e.to_string()))
 }
-fn validate_online_path(path: &str) -> Result<String, OnlineError> {
+pub(crate) fn validate_online_path(path: &str) -> Result<String, OnlineError> {
     let (directory, name) = path.split_once('/').unwrap_or(("mods", path));
     let kind = match directory {
         "mods" => OnlineContentKind::Mod,
@@ -2081,8 +2081,11 @@ fn apply_downloads(
         check_context_ref(context)?;
         fs::create_dir_all(receipt_path.parent().unwrap())
             .map_err(|e| OnlineError::Io(e.to_string()))?;
-        fs::write(receipt_path, serde_json::to_vec_pretty(&receipt)?)
-            .map_err(|e| OnlineError::Io(e.to_string()))?;
+        let bytes = serde_json::to_vec_pretty(&receipt)?;
+        if bytes.len() as u64 > crate::compatibility::MAX_RECEIPT_BYTES {
+            return Err(OnlineError::Invalid("online receipt exceeds 64 MiB".into()));
+        }
+        fs::write(receipt_path, bytes).map_err(|e| OnlineError::Io(e.to_string()))?;
         check_context_ref(context)?;
         Ok(())
     })

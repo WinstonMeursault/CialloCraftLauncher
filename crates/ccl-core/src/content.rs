@@ -22,6 +22,16 @@ use crate::{
 const MAX_BACKUP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_BACKUP_ENTRIES: usize = 100_000;
 const MAX_MANIFEST_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_LEGACY_MANIFEST_BYTES: u64 = 128 * 1024 * 1024;
+fn check_manifest_size(size: u64) -> ContentResult<()> {
+    if size > MAX_MANIFEST_BYTES {
+        return Err(ContentError::Invalid(
+            "backup manifest exceeds 32 MiB".into(),
+        ));
+    }
+    Ok(())
+}
+
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +460,7 @@ impl ContentService {
             files: manifest_files,
         };
         let bytes = serde_json::to_vec(&manifest)?;
+        check_manifest_size(bytes.len() as u64)?;
         zip.start_file("manifest.json", options)?;
         zip.write_all(&bytes).map_err(|e| io(&temp, e))?;
         let file = zip.finish()?;
@@ -488,15 +499,25 @@ impl ContentService {
                 }
                 let name = entry.name()?.into_owned();
                 if name == "manifest.json" {
-                    if manifest_data.is_some() || entry.size() > MAX_MANIFEST_BYTES {
+                    if manifest_data.is_some() || entry.size() > MAX_LEGACY_MANIFEST_BYTES {
                         return Err(ContentError::InvalidBackup("invalid manifest entry".into()));
                     }
+                    let limit = if entry.size() > MAX_MANIFEST_BYTES {
+                        if BACKUP_ROOTS.iter().any(|name| game.join(name).exists()) {
+                            return Err(ContentError::InvalidBackup(
+                                "restore large legacy manifests only into an empty instance".into(),
+                            ));
+                        }
+                        MAX_LEGACY_MANIFEST_BYTES
+                    } else {
+                        MAX_MANIFEST_BYTES
+                    };
                     let mut b = Vec::new();
                     entry
-                        .take(MAX_MANIFEST_BYTES + 1)
+                        .take(limit + 1)
                         .read_to_end(&mut b)
                         .map_err(|e| io(&archive_path, e))?;
-                    if b.len() as u64 > MAX_MANIFEST_BYTES {
+                    if b.len() as u64 > limit {
                         return Err(ContentError::InvalidBackup(
                             "manifest exceeds size limit".into(),
                         ));
@@ -974,4 +995,11 @@ fn io(path: &Path, source: std::io::Error) -> ContentError {
         path: path.into(),
         source,
     }
+}
+
+#[test]
+fn backup_manifest_budget_matches_writer_limit() {
+    assert!(check_manifest_size(MAX_MANIFEST_BYTES - 1).is_ok());
+    assert!(check_manifest_size(MAX_MANIFEST_BYTES).is_ok());
+    assert!(check_manifest_size(MAX_MANIFEST_BYTES + 1).is_err());
 }
