@@ -349,8 +349,11 @@ impl ModpackService {
                 let receipt_path = runtime.join(RECEIPT);
                 fs::create_dir_all(receipt_path.parent().unwrap())
                     .map_err(|e| io(&receipt_path, e))?;
-                fs::write(&receipt_path, serde_json::to_vec_pretty(&receipt)?)
-                    .map_err(|e| io(&receipt_path, e))?;
+                let bytes = serde_json::to_vec_pretty(&receipt)?;
+                if bytes.len() as u64 > crate::compatibility::MAX_RECEIPT_BYTES {
+                    return Err(conflict(RECEIPT, "pack receipt exceeds 64 MiB"));
+                }
+                fs::write(&receipt_path, bytes).map_err(|e| io(&receipt_path, e))?;
                 check(&context)?;
                 let game_directory = current
                     .as_ref()

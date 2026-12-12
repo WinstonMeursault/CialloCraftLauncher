@@ -13,7 +13,7 @@
 - [Microsoft application setup and optional sign-in validation](#microsoft-application)
 - [Validation and preview packages](#validation)
 - [Release checklist and commands](#release)
-- [v0.3.5 release notes](#release-notes)
+- [v0.3.6 release notes](#release-notes)
 - [Current feature scope](#scope)
 
 <a id="environment"></a>
@@ -356,7 +356,7 @@ An ordinary local build has an unpublished commit identity unless the release bu
 
 ### Developer builds
 
-These guides target the v0.3.5 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
+These guides target the v0.3.6 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
 
 Push a validated commit to `dev` to start `.github/workflows/release-dev.yml`:
 
@@ -380,12 +380,19 @@ The workflow requires the tested commit to remain the current `dev` tip while al
 
 <a id="release-notes"></a>
 
-## v0.3.5 release notes
+## v0.3.6 release notes
 
-These notes target v0.3.5 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
+These notes target v0.3.6 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.3.5
+# CialloCraftLauncher 0.3.6
+
+Fix library discovery after online installs, large pack updates and interrupted imports. Restore snapshots after a profile rename. New backup manifests are limited to 32 MiB. Older manifests above 32 MiB and up to 128 MiB require an instance with no user data roots.
+<!-- release-notes:end -->
+
+### v0.3.5 release notes (historical)
+
+#### CialloCraftLauncher 0.3.5
 
 This patch fixes import failures caused by the previous 128 MiB per-file and 512 MiB pack limits, across the CLI and desktop app.
 
@@ -397,7 +404,7 @@ This patch fixes import failures caused by the previous 128 MiB per-file and 512
 Regression coverage includes a Unicode-named mod larger than 128 MiB through conversion and transactional import, relaxed size boundaries, bounded copying, cancellation cleanup, inconsistent sizes and oversized manifests. The stable workflow validates and packages Windows x64, macOS arm64 and Linux x64 before publication.
 
 CLI and GUI update manifests retain detached release-key signatures. OS publisher signing and Microsoft GUI sign-in availability are unchanged.
-<!-- release-notes:end -->
+
 
 ### v0.3.4 historical release notes
 
@@ -537,7 +544,7 @@ Packages cover Windows x86_64 (CLI ZIP / GUI NSIS), macOS arm64 (CLI ZIP / GUI D
 
 Existing launcher configuration, accounts and instance metadata remain readable without a schema migration. Back up important worlds before operations that replace content. Genuine-account Minecraft acceptance remains deferred, and CurseForge requires a user-supplied authorized API key. Hosted CI and controlled launch fixtures do not establish physical Minecraft acceptance on every platform.
 
-`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.3.5; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
+`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.3.6; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
 
 <a id="scope"></a>
 

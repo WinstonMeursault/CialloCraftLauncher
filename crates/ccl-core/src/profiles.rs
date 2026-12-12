@@ -370,7 +370,7 @@ impl RootProfile {
                             source,
                         })?;
                 if let Some(object) = value.as_object_mut() {
-                    object.insert("id".into(), destination_id.into());
+                    rebase_identity(object, self.id(), destination_id);
                 }
                 fs::write(&new_json, serde_json::to_vec_pretty(&value).unwrap())
                     .map_err(|e| io(&new_json, e))?;
@@ -616,12 +616,54 @@ impl RootProfile {
                     fs::remove_dir_all(&current).map_err(|e| io(&current, e))?;
                 }
                 copy_tree(&version, &current)?;
+                let metadata_path = history_dir.join("metadata.json");
+                if metadata_path.is_file() {
+                    let old: InstanceMetadata = serde_json::from_slice(
+                        &fs::read(&metadata_path).map_err(|e| io(&metadata_path, e))?,
+                    )
+                    .map_err(|source| ProfileError::Metadata {
+                        path: metadata_path,
+                        source,
+                    })?;
+                    validate_id(&old.id)?;
+                    if old.id != self.id() {
+                        let old_path = current.join(format!("{}.json", old.id));
+                        let mut value: serde_json::Value = serde_json::from_slice(
+                            &fs::read(&old_path).map_err(|e| io(&old_path, e))?,
+                        )
+                        .map_err(|source| ProfileError::Metadata {
+                            path: old_path.clone(),
+                            source,
+                        })?;
+                        if value.get("id").and_then(|v| v.as_str()) != Some(&old.id) {
+                            return Err(ProfileError::Conflict("snapshot ID mismatch".into()));
+                        }
+                        rebase_identity(value.as_object_mut().unwrap(), &old.id, self.id());
+                        for ext in ["json", "jar"] {
+                            let from = current.join(format!("{}.{ext}", old.id));
+                            let to = current.join(format!("{}.{ext}", self.id()));
+                            if to.exists() {
+                                return Err(ProfileError::Conflict(
+                                    "snapshot filename collision".into(),
+                                ));
+                            }
+                            if from.is_file() {
+                                fs::rename(&from, &to).map_err(|e| io(&from, e))?;
+                            }
+                        }
+                        let path = current.join(format!("{}.json", self.id()));
+                        fs::write(&path, serde_json::to_vec_pretty(&value).unwrap())
+                            .map_err(|e| io(&path, e))?;
+                    }
+                }
             }
             let mut changes = Vec::new();
             if source.starts_with(&self.resource_root) {
                 let relative = source.strip_prefix(&self.resource_root).unwrap();
                 restore_runtime_data(&archive, &workspace.join(relative), &workspace)?;
             }
+            launch::load_installed_metadata(&workspace, self.id())
+                .map_err(|e| ProfileError::Conflict(e.to_string()))?;
             changes.extend(plan_workspace_root(
                 &workspace,
                 &self.resource_root,
@@ -1116,6 +1158,16 @@ fn prepare_profile_metadata(
         }
     }
     Ok(())
+}
+
+fn rebase_identity(object: &mut serde_json::Map<String, serde_json::Value>, old: &str, new: &str) {
+    object.insert("id".into(), new.into());
+    if object.get("jar").and_then(|v| v.as_str()) == Some(old) {
+        object.insert("jar".into(), new.into());
+    }
+    if let Some(version) = version_like(old) {
+        object.entry("minecraftVersion").or_insert(version.into());
+    }
 }
 
 fn write_history_snapshot(profile: &RootProfile, destination: &Path) -> ProfileResult<()> {
@@ -2497,6 +2549,29 @@ mod tests {
                 .is_file()
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restore_after_rename_preserves_current_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        profile(root, "1.20.1", r#"{"id":"1.20.1","libraries":[]}"#);
+        let p = RootProfile::open(root, "1.20.1").unwrap();
+        p.begin_workspace(DownloadConfig::default())
+            .unwrap()
+            .commit()
+            .unwrap();
+        p.rename("renamed").unwrap();
+        let p = RootProfile::open(root, "renamed").unwrap();
+        p.restore_revision("previous").unwrap();
+        assert!(p.profile_directory().join("renamed.jar").is_file());
+        assert_eq!(
+            RootProfile::open(root, "renamed")
+                .unwrap()
+                .metadata()
+                .minecraft,
+            "1.20.1"
+        );
     }
 
     #[test]

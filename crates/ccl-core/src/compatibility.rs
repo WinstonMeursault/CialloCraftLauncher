@@ -22,6 +22,7 @@ use crate::config::LauncherConfig;
 /// remains supported through its existing readers.
 pub const MAX_SUPPORTED_RECEIPT_SCHEMA: u32 = 1;
 const MAX_METADATA_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_RECEIPT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_REPORT_ITEMS: usize = 10_000;
 const MAX_DIRECTORY_ENTRIES: usize = 10_000;
 
@@ -123,7 +124,7 @@ fn inspect_config(path: &Path, items: &mut Vec<CompatibilityItem>) {
             CompatibilityStatus::Incompatible,
             "configuration exceeds the metadata size limit",
         ),
-        Ok(_) => match read_limited(path) {
+        Ok(_) => match read_limited(path, MAX_METADATA_BYTES) {
             Err(_) => push(
                 items,
                 path,
@@ -175,7 +176,7 @@ struct AccountIndex {
 }
 
 fn inspect_accounts(path: &Path, items: &mut Vec<CompatibilityItem>) {
-    match read_regular(path) {
+    match read_regular(path, MAX_METADATA_BYTES) {
         FileState::Missing => push(
             items,
             path,
@@ -227,23 +228,23 @@ enum FileState {
 }
 /// Read at most the metadata limit plus one byte, so a concurrent size change cannot
 /// turn inspection into an unbounded allocation.
-fn read_limited(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+fn read_limited(path: &Path, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
     let file = fs::File::open(path)?;
     let mut bytes = Vec::new();
-    file.take(MAX_METADATA_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_METADATA_BYTES {
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
         Ok(None)
     } else {
         Ok(Some(bytes))
     }
 }
-fn read_regular(path: &Path) -> FileState {
+fn read_regular(path: &Path, limit: u64) -> FileState {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => FileState::Missing,
         Err(_) => FileState::Unreadable,
         Ok(m) if m.file_type().is_symlink() || !m.is_file() => FileState::Unreadable,
-        Ok(m) if m.len() > MAX_METADATA_BYTES => FileState::TooLarge,
-        Ok(_) => match read_limited(path) {
+        Ok(m) if m.len() > limit => FileState::TooLarge,
+        Ok(_) => match read_limited(path, limit) {
             Ok(Some(bytes)) => FileState::Bytes(bytes),
             Ok(None) => FileState::TooLarge,
             Err(_) => FileState::Unreadable,
@@ -370,8 +371,11 @@ fn inspect_instances(root: &Path, items: &mut Vec<CompatibilityItem>) {
 }
 
 fn inspect_instance(path: &Path, items: &mut Vec<CompatibilityItem>) {
+    if crate::instances::pending_pack_create(path) {
+        return;
+    }
     let metadata = path.join("instance.json");
-    match read_regular(&metadata) {
+    match read_regular(&metadata, MAX_METADATA_BYTES) {
         FileState::Missing => push(
             items,
             &metadata,
@@ -555,7 +559,7 @@ fn inspect_generation(game: &Path, items: &mut Vec<CompatibilityItem>) {
         (".ccl/online-content.json", "online_content_receipt"),
     ] {
         let p = game.join(rel);
-        match read_regular(&p) {
+        match read_regular(&p, MAX_RECEIPT_BYTES) {
             FileState::Missing => (),
             FileState::Unreadable => push(
                 items,
@@ -660,9 +664,7 @@ fn validate_receipt(format: &str, bytes: &[u8]) -> Result<(), ReceiptError> {
         }
         let _ = receipt.versions;
         for (name, digest) in receipt.owned_files {
-            if !name.to_ascii_lowercase().ends_with(".jar")
-                || name.contains(['/', '\\'])
-                || crate::modpack_format::validate_content_path(&format!("mods/{name}")).is_err()
+            if crate::online_content::validate_online_path(&name).is_err()
                 || digest.len() != 128
                 || !digest.bytes().all(|b| b.is_ascii_hexdigit())
             {
