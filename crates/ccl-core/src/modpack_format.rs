@@ -270,6 +270,10 @@ pub(crate) fn include_override(
         "defaultconfigs",
         "datapacks",
         "saves",
+        "kubejs",
+        "schematics",
+        "customskinloader",
+        "hotai",
     ];
     let allowed_root_file = [
         "options.txt",
@@ -281,7 +285,13 @@ pub(crate) fn include_override(
         "usercache.json",
         "realms_persistence.json",
     ];
-    if parts.len() > 1 && !allowed_dir.contains(&first.as_str()) {
+    if matches!(
+        path.to_ascii_lowercase().as_str(),
+        "pcl/setup.ini" | "pcl/config.json"
+    ) {
+        return skip_extra(path, context);
+    }
+    if first == "assets" || (parts.len() > 1 && !allowed_dir.contains(&first.as_str())) {
         return Err(unsafe_path());
     }
     let forbidden = [
@@ -289,7 +299,6 @@ pub(crate) fn include_override(
         ".minecraft",
         "libraries",
         "versions",
-        "assets",
         "logs",
         "crash-reports",
         "runtime",
@@ -361,18 +370,31 @@ pub(crate) fn include_override(
                     .any(|suffix| stem.ends_with(suffix))
             });
         if !state_json && !matches!(extension, "cfg" | "toml" | "ini" | "properties") {
-            if let Some(ctx) = context {
-                ctx.emit(crate::TaskEvent::Log {
-                    stream: "stderr".into(),
-                    line: format!("Skipping unrecognized pack root file: {path}"),
-                })
-                .map_err(|_| FormatError::Cancelled)?;
-            }
-            return Ok(false);
+            return skip_extra(path, context);
         }
     }
     Ok(true)
 }
+
+fn skip_extra(path: &str, context: Option<&crate::TaskContext>) -> Result<bool, FormatError> {
+    if let Some(ctx) = context {
+        ctx.emit(crate::TaskEvent::Log {
+            stream: "stderr".into(),
+            line: format!("Skipping pack extra: {path}"),
+        })
+        .map_err(|_| FormatError::Cancelled)?;
+    }
+    Ok(false)
+}
+
+pub(crate) const PACK_HOSTS: &[&str] = &[
+    "cdn.modrinth.com",
+    "github.com",
+    "raw.githubusercontent.com",
+    "gitlab.com",
+    "edge.forgecdn.net",
+    "mediafilez.forgecdn.net",
+];
 
 /// Validate URL syntax and HTTPS policy. Explicit extra hosts are exact host matches.
 pub fn validate_download_url(url: &str, extra_hosts: &[String]) -> Result<(), FormatError> {
@@ -385,13 +407,7 @@ pub fn validate_download_url(url: &str, extra_hosts: &[String]) -> Result<(), Fo
         .host_str()
         .ok_or_else(|| invalid("host is missing"))?
         .to_ascii_lowercase();
-    let allowed = [
-        "cdn.modrinth.com",
-        "github.com",
-        "raw.githubusercontent.com",
-        "gitlab.com",
-    ];
-    if !allowed.contains(&host.as_str())
+    if !PACK_HOSTS.contains(&host.as_str())
         && !extra_hosts.iter().any(|h| h.eq_ignore_ascii_case(&host))
     {
         return Err(invalid("host is not in the download allowlist"));
