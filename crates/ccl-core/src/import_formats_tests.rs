@@ -460,3 +460,25 @@ fn oversized_manifest_is_rejected_from_entry_metadata_before_json_allocation() {
     let error = read_json_entry(&mut archive, "manifest.json").unwrap_err();
     assert!(error.to_string().contains("manifest exceeds 2 MiB"));
 }
+
+#[tokio::test]
+async fn root_mod_state_is_installed_and_unknown_extras_are_reported() {
+    let fixture = Fixture::new();
+    let service =
+        ImportFormatService::new_prepared(fixture.0.join("game"), DownloadConfig::default());
+    for (id, manifest, data, base) in [
+        ("cf", "manifest.json", &br#"{"minecraft":{"version":"1.21.1","modLoaders":[]},"files":[],"overrides":"extras"}"#[..], "extras"),
+        ("prism", "mmc-pack.json", MMC, "minecraft"),
+        ("mr", "modrinth.index.json", &br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"fixture","dependencies":{"minecraft":"1.21.1"}}"#[..], "client-overrides"),
+    ] {
+        let path = fixture.archive(&[
+            (manifest, data),
+            (&format!("{base}/TrashSlotSaveState.json"), b"{}"),
+            (&format!("{base}/notes.txt"), b"extra"),
+        ]);
+        let installed = service.import_new(id, &path, &ImportOptionsExt::default(), None).await.unwrap();
+        assert_eq!(fs::read(installed.game_directory.join("TrashSlotSaveState.json")).unwrap(), b"{}");
+        assert!(!installed.game_directory.join("notes.txt").exists());
+        assert_eq!(ImportFormatService::inspect(&path).unwrap()["skipped_root_files"], serde_json::json!(["notes.txt"]));
+    }
+}

@@ -143,7 +143,7 @@ impl ImportFormatService {
     /// Inspect an archive without network access or installation.
     pub fn inspect(path: &Path) -> Result<serde_json::Value, ImportFormatError> {
         if Self::is_modrinth(path)? {
-            return Ok(serde_json::to_value(ModpackService::inspect(path)?)?);
+            return Ok(ModpackService::inspect_summary(path)?);
         }
         let kind = classify(path)?;
         let (mut zip, prefix) = checked_archive(path)?;
@@ -153,7 +153,40 @@ impl ImportFormatService {
         };
         let raw: serde_json::Value =
             serde_json::from_slice(&read_json_entry(&mut zip, &format!("{prefix}{file}"))?)?;
-        Ok(serde_json::json!({"format":format,"manifest":raw}))
+        let folder = raw["overrides"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("overrides")
+            .trim_matches('/');
+        let cf_base = format!("{folder}/");
+        let mut skipped = Vec::new();
+        for index in 0..zip.len() {
+            let entry = zip.by_index(index)?;
+            if entry.is_dir() {
+                continue;
+            }
+            let name = entry.name()?;
+            let Some(name) = name.strip_prefix(&prefix) else {
+                continue;
+            };
+            let relative = match kind {
+                ArchiveKind::CurseForge => name.strip_prefix(&cf_base),
+                ArchiveKind::MultiMc => name
+                    .strip_prefix("minecraft/")
+                    .or_else(|| name.strip_prefix(".minecraft/")),
+            };
+            if let Some(path) = relative
+                && !path.contains('/')
+                && !modpack_format::include_override(path, None)?
+            {
+                skipped.push(path.to_owned());
+            }
+        }
+        let mut summary = serde_json::json!({"format":format,"manifest":raw});
+        if !skipped.is_empty() {
+            summary["skipped_root_files"] = serde_json::json!(skipped);
+        }
+        Ok(summary)
     }
     /// Convert and install a CurseForge, MultiMC, or Prism export archive into an instance.
     pub async fn import(
@@ -808,8 +841,9 @@ fn read_overrides(
         if entry.is_dir() {
             continue;
         }
-        modpack_format::validate_content_path(path)
-            .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
+        if !modpack_format::include_override(path, context)? {
+            continue;
+        }
         let target = directory.join(format!("override-{i}"));
         let size = entry.size();
         modpack_format::extract_file(entry, &target, size, context)?;
@@ -891,22 +925,25 @@ fn convert_multimc(
         if entry.is_dir() {
             continue;
         }
-        if !matches!(
-            rel.split('/').next().unwrap_or(""),
-            "mods"
-                | "config"
-                | "defaultconfigs"
-                | "resourcepacks"
-                | "shaderpacks"
-                | "datapacks"
-                | "saves"
-                | "options.txt"
-                | "servers.dat"
-        ) {
+        if rel.contains('/')
+            && !matches!(
+                rel.split('/').next().unwrap_or(""),
+                "mods"
+                    | "config"
+                    | "defaultconfigs"
+                    | "resourcepacks"
+                    | "shaderpacks"
+                    | "datapacks"
+                    | "saves"
+                    | "options.txt"
+                    | "servers.dat"
+            )
+        {
             continue;
         }
-        modpack_format::validate_content_path(rel)
-            .map_err(|e| ImportFormatError::Invalid(e.to_string()))?;
+        if !modpack_format::include_override(rel, context)? {
+            continue;
+        }
         let target = temporary.path().join(i.to_string());
         let size = entry.size();
         modpack_format::extract_file(entry, &target, size, context)?;

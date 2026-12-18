@@ -382,6 +382,8 @@ ccl pack import my-pack ./pack.mrpack --allow-host downloads.example.org
 
 Repeat `--allow-host` to add more hosts. CCL checks each downloaded file's SHA-1, SHA-512, and declared size before placing it in the instance. `.mrpack` archives are limited to 100,000 entries, 8 GiB per file, 64 GiB total declared uncompressed archive/download data and 2 MiB manifest JSON. Override extraction, hashing and export stream through 64 KiB buffers; large mods and resource packs are not loaded whole into memory. Import uses private temporary disk files and may require additional space beyond the final instance size. CCL checks free space before extracting or downloading each file, rejects inconsistent actual sizes, and cleans temporary files on failure or cancellation. Archive inspection reads the manifest and entry metadata without extracting payloads; payload integrity is verified during import.
 
+When importing Modrinth, CurseForge or MultiMC/Prism packs, CCL accepts root mod settings such as `TrashSlotSaveState.json`. It recognizes CFG, TOML, INI and properties files, plus JSON/JSON5 names ending in state, config, settings, options or preferences before the extension. Protected names still take precedence. The desktop preview lists unrecognized root extras before you continue or cancel. The CLI reports skipped extras during import. Skipped files stay in the original archive. Unsafe paths, protected account files and common root scripts still block import. Downloads listed in a manifest must pass the full path checks.
+
 ### Export a pack
 
 ```sh

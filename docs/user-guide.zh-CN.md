@@ -382,6 +382,8 @@ ccl pack import my-pack ./pack.mrpack --allow-host downloads.example.org
 
 可重复使用 `--allow-host` 添加多个主机。CCL 在文件放入实例前会验证 SHA-1、SHA-512 和声明的文件大小。`.mrpack` 归档最多包含 100,000 个条目；单个文件最大 8 GiB，归档与下载文件声明的未压缩总量最大 64 GiB，清单 JSON 最大 2 MiB。覆盖文件的解压、校验与导出使用 64 KiB 缓冲区，大型模组和资源包不会整体载入内存。导入使用私有临时磁盘文件，可能需要超出最终实例大小的额外空间。CCL 在解压或下载单个文件前检查剩余空间，拒绝实际大小不一致的数据，并在失败或取消时清理临时文件。归档检视只读取清单及条目元数据，不解压内容；内容完整性在实际导入时验证。
 
+导入 Modrinth、CurseForge 或 MultiMC/Prism 整合包时，CCL 支持游戏根目录中的 `TrashSlotSaveState.json` 等模组设置。可识别 CFG、TOML、INI、properties 文件，以及扩展名前以 state、config、settings、options 或 preferences 结尾的 JSON/JSON5 文件。受保护的文件名优先拦截。桌面端会预先列出将跳过的未知根目录附带文件，可选择继续或取消。CLI 会在导入时提示跳过的文件。原压缩包保留这些文件。危险路径、受保护的账户文件及常见根目录脚本仍会阻止导入。清单指定的下载文件必须通过完整路径校验。
+
 ### 导出整合包
 
 ```sh
