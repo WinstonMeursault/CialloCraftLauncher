@@ -13,7 +13,7 @@
 - [Microsoft 应用设置与可选登录验收](#microsoft-application)
 - [验证与预览包](#validation)
 - [发行清单与命令](#release)
-- [v0.3.7 发行说明](#release-notes)
+- [v0.4.0 发行说明](#release-notes)
 - [当前功能范围](#scope)
 
 <a id="environment"></a>
@@ -221,6 +221,8 @@ CLI 通过 `ccl credentials curseforge set` 接收 CurseForge 密钥：程序会
 
 CLI `update::UpdateService` 和 GUI 应用包更新器只查询 `WinstonMeursault/CialloCraftLauncher`。稳定版使用 `main` 上的 `v<VERSION>` 标签；每次向 `dev` 推送都会启动 Windows x64、macOS arm64 和 Linux x86_64 的验证与打包；所有任务通过后，才会将对应提交发布为不可变的 `dev-<完整 SHA>` 预发行版。工作流保留最近十个开发版发行。两个产品都要求包含 `product`、仓库、渠道、版本、分支、完整 commit、目标平台、负载摘要和数据读取范围（`1..=1`）的签名清单。
 
+两个客户端共用核心的 GitHub 元数据查询。分支头通过 Git 引用获取。比较请求每页取一个提交，读取第二页的祖先关系状态，避免加载首页的文件差异。按 GitHub 返回顺序逐页查找发行记录，每页内按稳定版版本号降序排列，选择前检查目标平台清单、独立签名和分支归属。
+
 `UpdateService::check` 会区分可用程序包与尚未完成发行的分支提交。`stage` 下载并校验有大小限制的 ZIP、归档路径及哈希，然后暂存候选程序。`Installation` 管理渠道选择和持久事务日志；`launch_helper` 启动受限旧程序助手，由 `execute_helper` 异步执行替换、健康检查或回滚；Windows 对临时共享占用有界重试。`prepare_rollback` 会先检查当前数据兼容性。二进制更新器不会恢复游戏数据。当前格式无需迁移；读取器保留无 schema 配置/账户/实例元数据的读取能力，并接受 schema 1 收据。未知的未来配置或实例字段以及大于 1 的收据 schema 会被拒绝。首轮回归使用从基线 `2edbf0e` 的 Git 归档生成的配置与账户元数据；夹具已脱敏，测试账户凭据没有写入文件。
 
 每份清单都配有独立 `.json.sig` 资产。Tauri CLI 2.12.4 对清单原始字节签名，并带有受签名保护的版本 trusted comment。CLI 和 GUI 共用保存在 GitHub Actions Secrets 中的长期私钥；匹配公钥嵌入 `ccl-core`。若丢失该私钥，或未计划客户端迁移就轮换密钥，已安装程序内置的信任根将无法验证后续签名。不要将密钥内容放入源码、日志或文档，应由发行所有者保管受保护的恢复副本。
@@ -360,7 +362,7 @@ $env:TARGET = $target
 
 ### 开发版
 
-本文档对应 v0.3.7 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
+本文档对应 v0.4.0 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
 
 向 `dev` 推送已验证的提交即可触发 `.github/workflows/release-dev.yml`：
 
@@ -384,17 +386,25 @@ git push origin dev
 
 <a id="release-notes"></a>
 
-## v0.3.7 发行说明
+## v0.4.0 发行说明
 
-以下说明对应 v0.3.7，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
+以下说明对应 v0.4.0，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.3.7
+# CialloCraftLauncher 0.4.0
+
+修复 GitHub 发行记录增多后，CLI 和桌面端检查更新时提示响应过大的问题。两个更新器每次查询 10 个版本，找到所选分支上适用且签名有效的构建后停止翻页。
+
+如果旧版更新器提示“Update response exceeds size limit”，请从本次发布中下载对应平台的 v0.4.0 安装包或 CLI ZIP，手动更新一次。原有游戏目录和设置可以继续使用。
+<!-- release-notes:end -->
+
+### v0.3.7 历史发行说明
+
+#### CialloCraftLauncher 0.3.7
 
 修复整合包内 `config/quest_enhance/assets/` 等模组资源目录被误拦截的问题，继续保护游戏根目录下的共享 `assets/`。
 
 支持 KubeJS、建筑蓝图、CustomSkinLoader 和 HotAI 内容。导入时跳过 `PCL/Setup.ini` 和 `PCL/config.json`，并在预览中列出。允许从 `edge.forgecdn.net` 和 `mediafilez.forgecdn.net` 通过 HTTPS 下载，保留文件完整性校验。
-<!-- release-notes:end -->
 
 ### v0.3.6 历史发行说明
 
@@ -558,7 +568,7 @@ CLI 和 GUI 更新清单具有发行密钥的独立签名。安装程序不具�
 
 现有启动器配置、账户和实例元数据无需 schema 迁移即可读取。替换内容前请备份重要存档。Minecraft 真实正版账户验收仍已暂缓，CurseForge 需要用户提供获授权的 API key。托管 CI 和受控启动夹具不代表所有平台的物理机 Minecraft 验收。
 
-`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.3.7；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
+`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.4.0；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
 
 <a id="scope"></a>
 
