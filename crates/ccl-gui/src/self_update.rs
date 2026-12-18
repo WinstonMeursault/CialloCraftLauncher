@@ -5,7 +5,7 @@ use crate::{GuiError, GuiResult};
 use ccl_core::{
     CancellationToken,
     config::DownloadConfig,
-    update::{BuildIdentity, Channel, REPOSITORY},
+    update::{BuildIdentity, Channel, REPOSITORY, UpdateError, UpdateService},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -123,6 +123,7 @@ pub fn current_identity() -> BuildIdentity {
 }
 
 pub struct Service {
+    metadata: UpdateService,
     client: reqwest::Client,
     offline: bool,
 }
@@ -146,6 +147,7 @@ impl Service {
         Ok(Self {
             client: builder.build().map_err(network_error)?,
             offline: config.offline,
+            metadata: UpdateService::new(config).map_err(metadata_error)?,
         })
     }
     async fn bytes(&self, url: &str, limit: u64, cancel: &CancellationToken) -> GuiResult<Vec<u8>> {
@@ -183,30 +185,6 @@ impl Service {
         }
         Ok(out)
     }
-    async fn json(&self, url: &str, cancel: &CancellationToken) -> GuiResult<serde_json::Value> {
-        serde_json::from_slice(&self.bytes(url, MAX_METADATA, cancel).await?)
-            .map_err(|_| error("Malformed GitHub metadata"))
-    }
-    async fn reachable(
-        &self,
-        commit: &str,
-        head: &str,
-        cancel: &CancellationToken,
-    ) -> GuiResult<bool> {
-        if commit == head {
-            return Ok(true);
-        }
-        let data = self
-            .json(
-                &format!("https://api.github.com/repos/{REPOSITORY}/compare/{commit}...{head}"),
-                cancel,
-            )
-            .await?;
-        Ok(matches!(
-            data["status"].as_str(),
-            Some("ahead" | "identical")
-        ))
-    }
     async fn signed_manifest(
         &self,
         channel: Channel,
@@ -231,93 +209,55 @@ impl Service {
     }
     pub async fn check(&self, channel: Channel, cancel: &CancellationToken) -> GuiResult<Check> {
         let current = current_identity();
-        let prefix = format!("https://api.github.com/repos/{REPOSITORY}");
         let head = self
-            .json(&format!("{prefix}/commits/{}", channel.branch()), cancel)
-            .await?;
-        let head = head["sha"]
-            .as_str()
-            .filter(|s| is_hex(s, 40))
-            .ok_or_else(|| error("Invalid branch head"))?
-            .to_string();
+            .metadata
+            .branch_head(channel, cancel)
+            .await
+            .map_err(metadata_error)?;
         let name = format!("gui-manifest-{}.json", current.target);
-        let mut releases = Vec::new();
-        for page in 1..=10 {
-            let data = self
-                .json(
-                    &format!("{prefix}/releases?per_page=100&page={page}"),
-                    cancel,
-                )
-                .await?;
-            let entries = data
-                .as_array()
-                .ok_or_else(|| error("Invalid releases response"))?;
-            releases.extend(entries.iter().cloned());
-            if entries.len() < 100 {
+        for page in 1.. {
+            let (tags, more) = self
+                .metadata
+                .release_page(channel, &name, page, cancel)
+                .await
+                .map_err(metadata_error)?;
+            for tag in tags {
+                let (manifest, _, _) = self
+                    .signed_manifest(channel, &current.target, &tag, cancel)
+                    .await?;
+                if !self
+                    .metadata
+                    .reachable(&manifest.commit, &head, cancel)
+                    .await
+                    .map_err(metadata_error)?
+                {
+                    continue;
+                }
+                let mut available =
+                    manifest.commit != current.commit || manifest.channel != current.channel;
+                if current.channel == channel {
+                    if is_hex(&current.commit, 40) {
+                        available &= self
+                            .metadata
+                            .reachable(&current.commit, &manifest.commit, cancel)
+                            .await
+                            .map_err(metadata_error)?;
+                    }
+                    if channel == Channel::Stable {
+                        available &= semver::Version::parse(&manifest.version).ok()
+                            > semver::Version::parse(&current.version).ok();
+                    }
+                }
+                return Ok(Check {
+                    available,
+                    build_pending: manifest.commit != head,
+                    branch_commit: head,
+                    candidate: Some(manifest),
+                });
+            }
+            if !more {
                 break;
             }
-            if page == 10 {
-                return Err(error("Release history exceeds updater limit"));
-            }
-        }
-        if channel == Channel::Stable {
-            releases.sort_by_key(|r| {
-                std::cmp::Reverse(
-                    r["tag_name"]
-                        .as_str()
-                        .and_then(|s| s.strip_prefix('v'))
-                        .and_then(|s| semver::Version::parse(s).ok()),
-                )
-            });
-        }
-        for release in releases {
-            if release["draft"] == true
-                || release["prerelease"].as_bool() != Some(channel == Channel::Dev)
-            {
-                continue;
-            }
-            let Some(tag) = release["tag_name"].as_str() else {
-                continue;
-            };
-            if !(match channel {
-                Channel::Stable => tag
-                    .strip_prefix('v')
-                    .is_some_and(|v| semver::Version::parse(v).is_ok()),
-                Channel::Dev => tag.strip_prefix("dev-").is_some_and(|s| is_hex(s, 40)),
-            }) {
-                continue;
-            }
-            if !release["assets"]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|a| a["name"] == name))
-            {
-                continue;
-            }
-            let (manifest, _, _) = self
-                .signed_manifest(channel, &current.target, tag, cancel)
-                .await?;
-            if !self.reachable(&manifest.commit, &head, cancel).await? {
-                continue;
-            }
-            let mut available =
-                manifest.commit != current.commit || manifest.channel != current.channel;
-            if current.channel == channel {
-                if is_hex(&current.commit, 40) {
-                    available &= self
-                        .reachable(&current.commit, &manifest.commit, cancel)
-                        .await?;
-                }
-                if channel == Channel::Stable {
-                    available &= semver::Version::parse(&manifest.version).ok()
-                        > semver::Version::parse(&current.version).ok();
-                }
-            }
-            return Ok(Check {
-                available,
-                build_pending: manifest.commit != head,
-                branch_commit: head,
-                candidate: Some(manifest),
-            });
         }
         Ok(Check {
             available: false,
@@ -439,6 +379,14 @@ fn digest(bytes: &[u8]) -> String {
 }
 fn error(message: impl Into<String>) -> GuiError {
     GuiError::new("gui_update", message)
+}
+fn metadata_error(err: UpdateError) -> GuiError {
+    match err {
+        UpdateError::Offline => GuiError::new("network_offline", err.to_string()),
+        UpdateError::RateLimited => GuiError::new("rate_limited", err.to_string()),
+        UpdateError::Network => network_error(err),
+        _ => error(err.to_string()),
+    }
 }
 fn network_error(_: impl std::fmt::Display) -> GuiError {
     GuiError::new(
