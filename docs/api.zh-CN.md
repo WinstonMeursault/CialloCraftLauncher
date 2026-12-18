@@ -80,7 +80,7 @@ ccl [--json] [--network-offline] [--game-dir PATH] [--config PATH] <doctor|diagn
 
 ## 桌面应用
 
-Tauri 桌面应用为 `ccl-gui`，与 CLI ZIP 分开分发。本文接口参考对应 v0.3.6；程序包可用状态以 GitHub Releases 为准。原始 v0.2.0 macOS 签名限制和 v0.2.1 应用包签名修正仍见使用指南。通过 Tauri 的 `invoke` API 调用命令。成功时返回类型化数据；失败时以 `{ "code": "...", "message": "..." }` 格式拒绝调用。GUI 错误码与 CLI 错误码和退出码分开。
+Tauri 桌面应用为 `ccl-gui`，与 CLI ZIP 分开分发。本文接口参考对应 v0.3.7；程序包可用状态以 GitHub Releases 为准。原始 v0.2.0 macOS 签名限制和 v0.2.1 应用包签名修正仍见使用指南。通过 Tauri 的 `invoke` API 调用命令。成功时返回类型化数据；失败时以 `{ "code": "...", "message": "..." }` 格式拒绝调用。GUI 错误码与 CLI 错误码和退出码分开。
 
 常见 GUI 错误码包括 `setup_required`（确认游戏根目录）、`library_unavailable`（无法安全读取元数据）、`configuration_error`、`task_busy`、`task_not_found`、`task_not_cancellable`、`path_not_selected`、`cancelled` 和 `update_error`。命令还可能返回其他操作专属错误码；调用方应按 `code` 而不是本地化后的消息文本分支处理。
 
@@ -181,7 +181,7 @@ cargo doc -p ccl-core --no-deps --open
 | `update::UpdateService / update::Installation` | `check / stage; channel / set_channel / status / prepare_rollback / launch_helper / for_recovery` | 发行检查和程序更新事务 |
 | `diagnostics::DiagnosticsService` | `doctor / diagnose_run / export` | 本地健康检查、有限日志分类和白名单导出 |
 
-`ModpackService::inspect_summary` 和 `ImportFormatService::inspect` 通过可选的 `skipped_root_files` 数组返回无法识别的根目录附带文件相对名称。桌面导入预览和 `pack inspect` 在 `manifest` 内提供此字段。跳过的条目不会解压，也不会登记为整合包拥有的文件。
+`ModpackService::inspect_summary` 和 `ImportFormatService::inspect` 通过可选的 `skipped_root_files` 数组返回跳过的附带文件相对名称，包括 PCL 启动器设置。桌面导入预览和 `pack inspect` 在 `manifest` 内提供此字段。跳过的条目不会解压，也不会登记为整合包拥有的文件。
 
 `modpack_format::read_pack` 返回由 `PackArchive` 拥有的磁盘覆盖文件（`BTreeMap<String, PathBuf>`）；读取这些路径时应保持归档对象存活。`write_pack` 接受来源文件路径并流式写入。导入限制为单文件 8 GiB、归档与下载文件声明的总量 64 GiB、100,000 条目及 2 MiB 清单 JSON。`ModpackService::inspect` 只验证元数据，不解压内容。流式导入验证实际大小、检查剩余空间，并支持取消及临时文件清理。
 
