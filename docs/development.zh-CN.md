@@ -392,6 +392,8 @@ git push origin dev
 # CialloCraftLauncher 0.3.6
 
 修复在线内容收据、大型整合包记录和未完成导入导致游戏库无法打开的问题。改名后可恢复旧配置快照。新备份的清单限制为 32 MiB。清单超过 32 MiB 且不超过 128 MiB 的历史备份仅可恢复到没有用户数据的实例。
+
+支持从 Modrinth、CurseForge 和 MultiMC/Prism 整合包导入 `TrashSlotSaveState.json` 等根目录模组状态文件。预览时列出无法识别的根目录附带文件，导入时跳过。受保护路径和清单下载项仍执行严格检查。
 <!-- release-notes:end -->
 
 ### v0.3.5 历史发行说明

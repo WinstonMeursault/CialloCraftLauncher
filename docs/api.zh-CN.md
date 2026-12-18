@@ -181,6 +181,8 @@ cargo doc -p ccl-core --no-deps --open
 | `update::UpdateService / update::Installation` | `check / stage; channel / set_channel / status / prepare_rollback / launch_helper / for_recovery` | 发行检查和程序更新事务 |
 | `diagnostics::DiagnosticsService` | `doctor / diagnose_run / export` | 本地健康检查、有限日志分类和白名单导出 |
 
+`ModpackService::inspect_summary` 和 `ImportFormatService::inspect` 通过可选的 `skipped_root_files` 数组返回无法识别的根目录附带文件相对名称。桌面导入预览和 `pack inspect` 在 `manifest` 内提供此字段。跳过的条目不会解压，也不会登记为整合包拥有的文件。
+
 `modpack_format::read_pack` 返回由 `PackArchive` 拥有的磁盘覆盖文件（`BTreeMap<String, PathBuf>`）；读取这些路径时应保持归档对象存活。`write_pack` 接受来源文件路径并流式写入。导入限制为单文件 8 GiB、归档与下载文件声明的总量 64 GiB、100,000 条目及 2 MiB 清单 JSON。`ModpackService::inspect` 只验证元数据，不解压内容。流式导入验证实际大小、检查剩余空间，并支持取消及临时文件清理。
 
 `LaunchRequest.game_directory` 和 `PlanOptions.game_directory` 指定资源根目录。可选的 `working_directory` 选择游戏运行目录，不会迁移客户端 JAR、库、资源或启动日志。`LaunchService` 在未指定时通过 `launch::installed_working_directory` 选择目录；直接构建计划时默认使用资源根目录。计划将该目录同时用于 `${game_directory}` 和进程工作目录。服务可以在内存中选择按校验值区分的已验证资源索引，避免覆盖其他配置所需的索引；磁盘上的版本元数据保持不变。
