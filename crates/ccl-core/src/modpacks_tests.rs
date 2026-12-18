@@ -722,3 +722,73 @@ async fn another_launch_lock_prevents_pack_import_from_mutating_the_instance() {
         b"old"
     );
 }
+
+#[tokio::test]
+async fn nested_mod_assets_install_without_granting_shared_resource_access() {
+    let temp = TempDir::new("nested-assets");
+    let archive = temp.path().join("nested.mrpack");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+    let entries = [
+        "config/quest_enhance/assets/quest_enhance/textures/ftb/clipboard_1787494776662.png",
+        "kubejs/assets/example/lang/zh_cn.json",
+        "kubejs/server_scripts/recipes.js",
+        "schematics/house.nbt",
+        "CustomSkinLoader/CustomSkinLoader.json",
+        "hotai/example/patch.badiff",
+    ];
+    use std::io::Write;
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("modrinth.index.json", options).unwrap();
+    zip.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"fixture","dependencies":{"minecraft":"1.20.1"}}"#).unwrap();
+    for path in entries
+        .into_iter()
+        .chain(["PCL/Setup.ini", "PCL/config.json"])
+    {
+        zip.start_file(format!("overrides/{path}"), options)
+            .unwrap();
+        zip.write_all(b"fixture").unwrap();
+    }
+    drop(zip.finish().unwrap());
+    let service = service(temp.path());
+    let installed = service
+        .import_new("nested", &archive, &imports(), None)
+        .await
+        .unwrap();
+    for path in entries {
+        assert_eq!(
+            fs::read(installed.game_directory.join(path)).unwrap(),
+            b"fixture"
+        );
+    }
+    assert!(!installed.game_directory.join("PCL").exists());
+    assert_eq!(
+        ModpackService::inspect_summary(&archive).unwrap()["skipped_root_files"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    for path in [
+        "assets/indexes/game.json",
+        "config/../assets/a",
+        "config/.ccl/x",
+        "config/scripts/start.sh",
+        "PCL/Setup.ini",
+        "config/launcher_accounts.json",
+    ] {
+        assert!(
+            modpack_format::validate_content_path(path).is_err(),
+            "{path}"
+        );
+    }
+    for host in ["edge.forgecdn.net", "mediafilez.forgecdn.net"] {
+        assert!(
+            modpack_format::validate_download_url(&format!("https://{host}/files/a.jar"), &[])
+                .is_ok()
+        );
+        assert!(
+            modpack_format::validate_download_url(&format!("https://{host}.example/a.jar"), &[])
+                .is_err()
+        );
+    }
+}

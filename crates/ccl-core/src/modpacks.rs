@@ -305,17 +305,15 @@ impl ModpackService {
                     .prepare_game(&stage, &minecraft, loader.as_ref(), context.clone())
                     .await?;
                 let downloader = DownloadManager::new(&config)?;
-                let mut hosts: Vec<String> = [
-                    "cdn.modrinth.com",
-                    "github.com",
-                    "raw.githubusercontent.com",
-                    "gitlab.com",
-                    "release-assets.githubusercontent.com",
-                    "objects.githubusercontent.com",
-                ]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
+                let mut hosts: Vec<String> = modpack_format::PACK_HOSTS
+                    .iter()
+                    .copied()
+                    .chain([
+                        "release-assets.githubusercontent.com",
+                        "objects.githubusercontent.com",
+                    ])
+                    .map(str::to_owned)
+                    .collect();
                 hosts.extend(options.allowed_hosts.clone());
                 for file in selected {
                     check(&context)?;

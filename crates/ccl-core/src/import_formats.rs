@@ -176,7 +176,12 @@ impl ImportFormatService {
                     .or_else(|| name.strip_prefix(".minecraft/")),
             };
             if let Some(path) = relative
-                && !path.contains('/')
+                && (!path.contains('/')
+                    || (matches!(kind, ArchiveKind::CurseForge)
+                        && path
+                            .split('/')
+                            .next()
+                            .is_some_and(|dir| dir.eq_ignore_ascii_case("pcl"))))
                 && !modpack_format::include_override(path, None)?
             {
                 skipped.push(path.to_owned());
@@ -935,8 +940,10 @@ fn convert_multimc(
                     | "shaderpacks"
                     | "datapacks"
                     | "saves"
-                    | "options.txt"
-                    | "servers.dat"
+                    | "kubejs"
+                    | "schematics"
+                    | "hotai"
+                    | "CustomSkinLoader"
             )
         {
             continue;
