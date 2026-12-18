@@ -1583,7 +1583,7 @@ async fn run(cli: &Cli) -> Result<Value> {
                     .and_then(|v| v.to_str())
                     .is_some_and(|v| v.eq_ignore_ascii_case("mrpack"))
                 {
-                    json!(ModpackService::inspect(archive)?)
+                    ModpackService::inspect_summary(archive)?
                 } else {
                     ImportFormatService::inspect(archive)?
                 };

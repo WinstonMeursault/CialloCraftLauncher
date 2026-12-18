@@ -388,6 +388,8 @@ These notes target v0.3.6 and are prepared for the authorized stable-release wor
 # CialloCraftLauncher 0.3.6
 
 Fix library discovery after online installs, large pack updates and interrupted imports. Restore snapshots after a profile rename. New backup manifests are limited to 32 MiB. Older manifests above 32 MiB and up to 128 MiB require an instance with no user data roots.
+
+Import root mod state files such as `TrashSlotSaveState.json` from Modrinth, CurseForge and MultiMC/Prism packs. Preview unrecognized root extras and skip them on import. Protected paths and manifest downloads remain subject to strict checks.
 <!-- release-notes:end -->
 
 ### v0.3.5 release notes (historical)

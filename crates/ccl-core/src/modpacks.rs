@@ -137,6 +137,15 @@ impl ModpackService {
         Ok(modpack_format::inspect_pack(archive)?)
     }
 
+    pub fn inspect_summary(archive: &Path) -> Result<serde_json::Value, ModpackError> {
+        let (manifest, skipped) = modpack_format::inspect_with_skips(archive)?;
+        let mut summary = serde_json::to_value(manifest)?;
+        if !skipped.is_empty() {
+            summary["skipped_root_files"] = serde_json::json!(skipped);
+        }
+        Ok(summary)
+    }
+
     pub fn show(&self, id: &str) -> Result<PackReceipt, ModpackError> {
         let guard = self.instances.acquire_launch(id)?;
         let game = self.instances.runtime_path_for(guard.game_directory());

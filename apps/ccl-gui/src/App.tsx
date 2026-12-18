@@ -677,6 +677,7 @@ function ImportModal({ error, language, updateExisting, setUpdateExisting, t, pr
 }) {
   const wrapper = asRecord(preview?.summary)
   const summary = asRecord(wrapper?.manifest) ?? wrapper
+  const skipped = Array.isArray(summary?.skipped_root_files) ? summary.skipped_root_files : []
   const hosts = ['allowed_hosts', 'allowedHosts', 'hosts'].flatMap(key => {
     const values = [wrapper?.[key], summary?.[key]]
     return values.flatMap(value => Array.isArray(value) ? value : [])
@@ -690,6 +691,7 @@ function ImportModal({ error, language, updateExisting, setUpdateExisting, t, pr
       {!preview ? <div className="picker-state"><p>{working ? t.loading : t.inspectPack}</p><button type="button" className="button secondary" disabled={working} onClick={inspect}>{t.inspectPack}</button></div> : <>
         <div className="path-box"><span>{t.archive}</span><code title={preview.path}>{preview.path}</code></div>
         <label className="field"><span>{t.name}</span><input required value={id} onChange={event => setId(event.target.value)}/></label>
+        {skipped.length > 0 && <div className="alert" role="status">{language === 'zh-CN' ? '继续导入将跳过以下无法识别的根目录文件' : 'Continuing will skip these unrecognized root files'}<div>{skipped.slice(0, 8).join(', ')}{skipped.length > 8 && ` … (+${skipped.length - 8})`}</div></div>}
         <section className="summary-box"><strong>{t.packSummary}</strong>{shortSummary.map(item => <Meta key={item.key} label={({ format: language === 'zh-CN' ? '格式' : 'Format', name: t.name, version: t.version, minecraft: t.gameVersion, loader: t.softwareType } as Record<string, string>)[item.key] ?? item.key} value={item.value}/>)}<details><summary>{t.rawSummary}</summary><ResultView value={preview?.summary} language={language}/></details></section>
         <label className="check-row"><input type="checkbox" checked={includeOptional} onChange={event => setIncludeOptional(event.target.checked)}/>{t.includeOptional}</label>
         <label className="check-row"><input type="checkbox" checked={updateExisting} onChange={event => setUpdateExisting(event.target.checked)}/>{language==='zh-CN'?'更新已有实例（默认新建；更新前会确认）':'Update an existing instance (creates new by default; confirmation required)'}</label>

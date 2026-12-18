@@ -285,7 +285,7 @@ impl InstanceOperations {
             ),
             InstanceRequest::PackInspect { archive } => {
                 let manifest = if is_mrpack(&archive) {
-                    json!(ModpackService::inspect(&archive).map_err(modpack_error)?)
+                    ModpackService::inspect_summary(&archive).map_err(modpack_error)?
                 } else {
                     ImportFormatService::inspect(&archive).map_err(import_error)?
                 };
