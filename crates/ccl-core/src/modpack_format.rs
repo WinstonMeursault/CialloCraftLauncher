@@ -90,6 +90,7 @@ pub struct PackArchive {
     pub manifest: Manifest,
     /// Files from `overrides/` with `client-overrides/` already layered on top.
     pub overrides: BTreeMap<String, PathBuf>,
+    pub(crate) skipped_root_files: Vec<String>,
     _temporary: tempfile::TempDir,
 }
 
@@ -199,6 +200,18 @@ impl PackFile {
 
 /// Validate a path that will be written into an instance directory.
 pub fn validate_content_path(path: &str) -> Result<(), FormatError> {
+    if include_override(path, None)? {
+        Ok(())
+    } else {
+        Err(FormatError::UnsafePath(path.to_owned()))
+    }
+}
+
+/// Only embedded extras may be skipped. Manifest downloads and receipts require valid content.
+pub(crate) fn include_override(
+    path: &str,
+    context: Option<&crate::TaskContext>,
+) -> Result<bool, FormatError> {
     let unsafe_path = || FormatError::UnsafePath(path.to_owned());
     if path.is_empty()
         || path.starts_with('/')
@@ -268,11 +281,7 @@ pub fn validate_content_path(path: &str) -> Result<(), FormatError> {
         "usercache.json",
         "realms_persistence.json",
     ];
-    if parts.len() == 1 {
-        if !allowed_root_file.contains(&first.as_str()) {
-            return Err(unsafe_path());
-        }
-    } else if !allowed_dir.contains(&first.as_str()) {
+    if parts.len() > 1 && !allowed_dir.contains(&first.as_str()) {
         return Err(unsafe_path());
     }
     let forbidden = [
@@ -297,7 +306,72 @@ pub fn validate_content_path(path: &str) -> Result<(), FormatError> {
     {
         return Err(unsafe_path());
     }
-    Ok(())
+    if parts.len() == 1 && !allowed_root_file.contains(&first.as_str()) {
+        let extension = first.rsplit_once('.').map_or("", |(_, ext)| ext);
+        if first.starts_with('.')
+            || first.starts_with("launcher")
+            || first.starts_with("hmcl")
+            || first.starts_with("ccl.")
+            || matches!(
+                first.as_str(),
+                "instance.cfg"
+                    | "mmc-pack.json"
+                    | "version.json"
+                    | "manifest.json"
+                    | "modrinth.index.json"
+                    | "profiles.json"
+                    | "config.json"
+                    | "servers.json"
+            )
+            || [
+                "account",
+                "credential",
+                "password",
+                "token",
+                "secret",
+                "authlib",
+            ]
+            .iter()
+            .any(|key| first.contains(key))
+            || matches!(
+                extension,
+                "exe"
+                    | "dll"
+                    | "jar"
+                    | "bat"
+                    | "cmd"
+                    | "com"
+                    | "ps1"
+                    | "sh"
+                    | "command"
+                    | "js"
+                    | "vbs"
+                    | "py"
+                    | "so"
+                    | "dylib"
+                    | "lnk"
+            )
+        {
+            return Err(unsafe_path());
+        }
+        let state_json = matches!(extension, "json" | "json5")
+            && first.rsplit_once('.').is_some_and(|(stem, _)| {
+                ["state", "config", "settings", "options", "preferences"]
+                    .iter()
+                    .any(|suffix| stem.ends_with(suffix))
+            });
+        if !state_json && !matches!(extension, "cfg" | "toml" | "ini" | "properties") {
+            if let Some(ctx) = context {
+                ctx.emit(crate::TaskEvent::Log {
+                    stream: "stderr".into(),
+                    line: format!("Skipping unrecognized pack root file: {path}"),
+                })
+                .map_err(|_| FormatError::Cancelled)?;
+            }
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Validate URL syntax and HTTPS policy. Explicit extra hosts are exact host matches.
@@ -363,7 +437,12 @@ pub(crate) fn read_pack_with_context(
 }
 
 pub(crate) fn inspect_pack(path: &Path) -> Result<Manifest, FormatError> {
-    Ok(read_pack_inner(path, None, false)?.manifest)
+    Ok(inspect_with_skips(path)?.0)
+}
+
+pub(crate) fn inspect_with_skips(path: &Path) -> Result<(Manifest, Vec<String>), FormatError> {
+    let pack = read_pack_inner(path, None, false)?;
+    Ok((pack.manifest, pack.skipped_root_files))
 }
 
 fn read_pack_inner(
@@ -382,6 +461,7 @@ fn read_pack_inner(
     let mut manifest_bytes = None;
     let mut overrides = BTreeMap::new();
     let mut client_overrides = BTreeMap::new();
+    let mut skipped_root_files = Vec::new();
     for i in 0..zip.len() {
         let entry = zip.by_index(i)?;
         let name = entry.name()?.into_owned();
@@ -447,7 +527,12 @@ fn read_pack_inner(
                     "unexpected archive entry `{name}`"
                 )));
             };
-            validate_content_path(relative)?;
+            if !include_override(relative, context)? {
+                if layer != 2 {
+                    skipped_root_files.push(relative.to_owned());
+                }
+                continue;
+            }
             if layer != 2 {
                 let target = temporary.path().join(i.to_string());
                 if extract {
@@ -485,6 +570,7 @@ fn read_pack_inner(
     Ok(PackArchive {
         manifest,
         overrides,
+        skipped_root_files,
         _temporary: temporary,
     })
 }
@@ -745,6 +831,42 @@ mod tests {
         assert!(validate_combined_tree(&m, &overrides).is_err());
         let legal = [("config/a".into(), b"replacement".to_vec())].into();
         assert!(validate_combined_tree(&m, &legal).is_ok());
+    }
+
+    #[test]
+    fn root_extras_never_bypass_sensitive_or_required_path_checks() {
+        for name in [
+            "TrashSlotSaveState.json",
+            "MyModConfig.JSON",
+            "mod.toml",
+            "mod.ini",
+            "mod.cfg",
+            "mod.properties",
+            "modSettings.json5",
+        ] {
+            assert!(validate_content_path(name).is_ok(), "{name}");
+        }
+        for name in [
+            "../x.json",
+            "CON.cfg",
+            "accounts.json",
+            "HMCLAccounts.json",
+            "launcher_profiles.json",
+            "authTokenConfig.json",
+            ".ccl",
+            "hmclversion.cfg",
+            "run.PS1",
+            "launch.sh",
+            "run.cmd",
+            "scripts/start.sh",
+        ] {
+            assert!(include_override(name, None).is_err(), "{name}");
+        }
+        for name in ["notes.txt", "1.21.1.json", "misc.bin"] {
+            assert!(!include_override(name, None).unwrap());
+            assert!(validate_content_path(name).is_err());
+            assert!(manifest(vec![pack_file(name)]).validate().is_err());
+        }
     }
 
     #[test]
