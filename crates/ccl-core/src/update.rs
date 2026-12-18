@@ -431,102 +431,136 @@ impl UpdateService {
         serde_json::from_slice(&self.bytes(url, MAX_METADATA, token).await?)
             .map_err(|_| invalid("malformed GitHub metadata"))
     }
-    /// Locate only published builds reachable from the selected branch. Branch
-    /// heads without an accepted published build are explicitly reported pending.
+    pub async fn branch_head(&self, channel: Channel, token: &CancellationToken) -> Result<String> {
+        let url = format!(
+            "{}/repos/{REPOSITORY}/git/ref/heads/{}",
+            self.api_root,
+            channel.branch()
+        );
+        let data: serde_json::Value = self.json(&url, token).await?;
+        data["object"]["sha"]
+            .as_str()
+            .filter(|sha| hex_string(sha, 40))
+            .map(str::to_owned)
+            .ok_or_else(|| invalid("invalid branch head"))
+    }
+
+    pub async fn reachable(
+        &self,
+        commit: &str,
+        head: &str,
+        token: &CancellationToken,
+    ) -> Result<bool> {
+        if !hex_string(commit, 40) || !hex_string(head, 40) {
+            return Err(invalid("invalid commit"));
+        }
+        if commit == head {
+            return Ok(true);
+        }
+        // GitHub includes file patches only on page one. Every page carries status.
+        let url = format!(
+            "{}/repos/{REPOSITORY}/compare/{commit}...{head}?per_page=1&page=2",
+            self.api_root
+        );
+        let data: serde_json::Value = self.json(&url, token).await?;
+        Ok(matches!(
+            data["status"].as_str(),
+            Some("ahead" | "identical")
+        ))
+    }
+
+    /// Return matching signed-manifest tags and whether another page may exist.
+    pub async fn release_page(
+        &self,
+        channel: Channel,
+        name: &str,
+        page: usize,
+        token: &CancellationToken,
+    ) -> Result<(Vec<String>, bool)> {
+        const PAGE_SIZE: usize = 10;
+        let url = format!(
+            "{}/repos/{REPOSITORY}/releases?per_page={PAGE_SIZE}&page={page}",
+            self.api_root
+        );
+        let releases: Vec<Release> = self.json(&url, token).await?;
+        let more = releases.len() == PAGE_SIZE;
+        let mut tags = Vec::new();
+        let signature = format!("{name}{SIGNATURE_SUFFIX}");
+        for release in releases {
+            let tag = release.tag_name;
+            if release.draft
+                || release.prerelease != (channel == Channel::Dev)
+                || !match channel {
+                    Channel::Stable => tag.strip_prefix('v').is_some_and(valid_version),
+                    Channel::Dev => tag
+                        .strip_prefix("dev-")
+                        .is_some_and(|sha| hex_string(sha, 40)),
+                }
+            {
+                continue;
+            }
+            let Some(asset) = release.assets.iter().find(|a| a.name == name) else {
+                continue;
+            };
+            let Some(sig) = release.assets.iter().find(|a| a.name == signature) else {
+                continue;
+            };
+            let expected =
+                format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{name}");
+            if asset.browser_download_url != expected
+                || sig.browser_download_url != format!("{expected}{SIGNATURE_SUFFIX}")
+            {
+                return Err(invalid("manifest URL escaped selected repository"));
+            }
+            tags.push(tag);
+        }
+        if channel == Channel::Stable {
+            tags.sort_by_key(|tag| std::cmp::Reverse(version_key(&tag[1..])));
+        }
+        Ok((tags, more))
+    }
+
+    /// Locate only published builds reachable from the selected branch.
     pub async fn check(
         &self,
         channel: Channel,
         current: BuildIdentity,
         token: &CancellationToken,
     ) -> Result<UpdateCheck> {
-        let prefix = format!("{}/repos/{REPOSITORY}", self.api_root);
-        let head: serde_json::Value = self
-            .json(&format!("{prefix}/commits/{}", channel.branch()), token)
-            .await?;
-        let branch_commit = head["sha"]
-            .as_str()
-            .filter(|s| hex_string(s, 40))
-            .ok_or_else(|| invalid("invalid branch head"))?
-            .to_owned();
-        let mut published = Vec::new();
-        for page in 1..=10 {
-            let releases: Vec<Release> = self
-                .json(
-                    &format!("{prefix}/releases?per_page=100&page={page}"),
-                    token,
-                )
-                .await?;
-            let count = releases.len();
-            published.extend(releases);
-            if count < 100 {
-                break;
-            }
-            if page == 10 {
-                return Err(invalid(
-                    "too many releases; narrow release history before checking",
-                ));
-            }
-        }
-        if channel == Channel::Stable {
-            published.sort_by_key(|release| {
-                std::cmp::Reverse(release.tag_name.strip_prefix('v').and_then(version_key))
-            });
-        }
+        let branch_commit = self.branch_head(channel, token).await?;
+        let name = format!("manifest-{}.json", current.target);
         let mut candidate = None;
-        for release in published {
-            if release.draft
-                || (channel == Channel::Stable && release.prerelease)
-                || (channel == Channel::Dev && !release.prerelease)
-            {
-                continue;
-            }
-            if (channel == Channel::Dev && !release.tag_name.starts_with("dev-"))
-                || (channel == Channel::Stable && !release.tag_name.starts_with('v'))
-            {
-                continue;
-            }
-            let name = format!("manifest-{}.json", current.target);
-            let Some(asset) = release.assets.iter().find(|a| a.name == name) else {
-                continue;
-            };
-            let signature_name = format!("{name}{SIGNATURE_SUFFIX}");
-            let Some(signature_asset) = release.assets.iter().find(|a| a.name == signature_name)
-            else {
-                continue;
-            };
-            let expected = format!(
-                "https://github.com/{REPOSITORY}/releases/download/{}/{name}",
-                release.tag_name
-            );
-            let expected_signature = format!("{expected}{SIGNATURE_SUFFIX}");
-            if asset.browser_download_url != expected
-                || signature_asset.browser_download_url != expected_signature
-            {
-                return Err(invalid("manifest URL escaped selected repository"));
-            }
-            let manifest_bytes = self.bytes(&expected, MAX_METADATA, token).await?;
-            let signature_bytes = self
-                .bytes(&expected_signature, MAX_SIGNATURE, token)
-                .await?;
-            let signature = std::str::from_utf8(&signature_bytes)
-                .map_err(|_| invalid("malformed release signature"))?;
-            let manifest: UpdateManifest = serde_json::from_slice(&manifest_bytes)
-                .map_err(|_| invalid("malformed update manifest"))?;
-            verify_manifest_signature(&manifest_bytes, signature, &manifest)?;
-            manifest.validate(channel, &current.target, &release.tag_name)?;
-            if manifest.commit != branch_commit {
-                let compare: serde_json::Value = self
-                    .json(
-                        &format!("{prefix}/compare/{}...{branch_commit}", manifest.commit),
+        'pages: for page in 1.. {
+            let (tags, more) = self.release_page(channel, &name, page, token).await?;
+            for tag in tags {
+                let expected =
+                    format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{name}");
+                let manifest_bytes = self.bytes(&expected, MAX_METADATA, token).await?;
+                let signature_bytes = self
+                    .bytes(
+                        &format!("{expected}{SIGNATURE_SUFFIX}"),
+                        MAX_SIGNATURE,
                         token,
                     )
                     .await?;
-                if !matches!(compare["status"].as_str(), Some("ahead" | "identical")) {
+                let signature = std::str::from_utf8(&signature_bytes)
+                    .map_err(|_| invalid("malformed release signature"))?;
+                let manifest: UpdateManifest = serde_json::from_slice(&manifest_bytes)
+                    .map_err(|_| invalid("malformed update manifest"))?;
+                verify_manifest_signature(&manifest_bytes, signature, &manifest)?;
+                manifest.validate(channel, &current.target, &tag)?;
+                if !self
+                    .reachable(&manifest.commit, &branch_commit, token)
+                    .await?
+                {
                     continue;
                 }
+                candidate = Some(manifest);
+                break 'pages;
             }
-            candidate = Some(manifest);
-            break;
+            if !more {
+                break;
+            }
         }
         let build_pending = candidate.as_ref().is_none_or(|m| m.commit != branch_commit);
         let mut available = candidate
@@ -537,13 +571,9 @@ impl UpdateService {
                 && hex_string(&current.commit, 40)
                 && manifest.commit != current.commit
             {
-                let compare: serde_json::Value = self
-                    .json(
-                        &format!("{prefix}/compare/{}...{}", current.commit, manifest.commit),
-                        token,
-                    )
+                available &= self
+                    .reachable(&current.commit, &manifest.commit, token)
                     .await?;
-                available &= compare["status"] == "ahead";
             }
             if current.channel == channel && channel == Channel::Stable {
                 available &= version_key(&manifest.version) > version_key(&current.version);
@@ -595,27 +625,9 @@ impl UpdateService {
         let signature = std::str::from_utf8(&signature_bytes)
             .map_err(|_| invalid("malformed release signature"))?;
         verify_manifest_signature(&manifest_bytes, signature, manifest)?;
-        let prefix = format!("{}/repos/{REPOSITORY}", self.api_root);
-        let head: serde_json::Value = self
-            .json(
-                &format!("{prefix}/commits/{}", manifest.channel.branch()),
-                token,
-            )
-            .await?;
-        let head = head["sha"]
-            .as_str()
-            .filter(|sha| hex_string(sha, 40))
-            .ok_or_else(|| invalid("invalid branch head"))?;
-        if head != manifest.commit {
-            let comparison: serde_json::Value = self
-                .json(
-                    &format!("{prefix}/compare/{}...{head}", manifest.commit),
-                    token,
-                )
-                .await?;
-            if !matches!(comparison["status"].as_str(), Some("ahead" | "identical")) {
-                return Err(invalid("candidate commit is not on the selected branch"));
-            }
+        let head = self.branch_head(manifest.channel, token).await?;
+        if !self.reachable(&manifest.commit, &head, token).await? {
+            return Err(invalid("candidate commit is not on the selected branch"));
         }
         install.ensure_portable()?;
         let report = crate::compatibility::inspect_compatibility(config, game_root);
@@ -1574,11 +1586,11 @@ mod tests {
         let signature = signed_bytes(&manifest_bytes, &manifest.version);
         let signature_url = format!("{url}{SIGNATURE_SUFFIX}");
         HashMap::from([
-            (format!("/repos/{REPOSITORY}/commits/{}",channel.branch()),(200,serde_json::to_vec(&json!({"sha":head})).unwrap())),
-            (format!("/repos/{REPOSITORY}/releases?per_page=100&page=1"),(200,serde_json::to_vec(&json!([{"tag_name":tag,"draft":false,"prerelease":channel==Channel::Dev,"assets":[{"name":name,"browser_download_url":url},{"name":format!("{name}{SIGNATURE_SUFFIX}"),"browser_download_url":signature_url}]}])).unwrap())),
+            (format!("/repos/{REPOSITORY}/git/ref/heads/{}",channel.branch()),(200,serde_json::to_vec(&json!({"object":{"sha":head}})).unwrap())),
+            (format!("/repos/{REPOSITORY}/releases?per_page=10&page=1"),(200,serde_json::to_vec(&json!([{"tag_name":tag,"draft":false,"prerelease":channel==Channel::Dev,"assets":[{"name":name,"browser_download_url":url},{"name":format!("{name}{SIGNATURE_SUFFIX}"),"browser_download_url":signature_url}]}])).unwrap())),
             (format!("/{REPOSITORY}/releases/download/{tag}/{name}"),(200,manifest_bytes)),
             (format!("/{REPOSITORY}/releases/download/{tag}/{name}{SIGNATURE_SUFFIX}"),(200,signature.into_bytes())),
-            (format!("/repos/{REPOSITORY}/compare/{}...{head}",manifest.commit),(200,serde_json::to_vec(&json!({"status":"ahead"})).unwrap())),
+            (format!("/repos/{REPOSITORY}/compare/{}...{head}?per_page=1&page=2",manifest.commit),(200,serde_json::to_vec(&json!({"status":"ahead"})).unwrap())),
         ])
     }
     #[test]
@@ -1668,6 +1680,54 @@ mod tests {
         ));
     }
     #[tokio::test]
+    async fn large_history_finds_signed_update_on_second_page_and_stops() {
+        let mut routes = routes(Channel::Dev, &"b".repeat(40));
+        let prefix = format!("/repos/{REPOSITORY}/releases?per_page=");
+        let key = routes
+            .keys()
+            .find(|k| k.starts_with(&prefix))
+            .unwrap()
+            .clone();
+        let candidate = routes.remove(&key).unwrap().1;
+        let filler = json!({"tag_name":"v1.0.0","draft":false,"prerelease":false,"assets":[],"body":"x".repeat(60_000)});
+        let first = vec![filler.clone(); 10];
+        let mut second = vec![filler.clone(); 9];
+        second.push(serde_json::from_slice::<serde_json::Value>(&candidate).unwrap()[0].clone());
+        routes.insert(
+            format!("{prefix}100&page=1"),
+            (200, serde_json::to_vec(&vec![filler; 40]).unwrap()),
+        );
+        routes.insert(
+            format!("{prefix}10&page=1"),
+            (200, serde_json::to_vec(&first).unwrap()),
+        );
+        routes.insert(
+            format!("{prefix}10&page=2"),
+            (200, serde_json::to_vec(&second).unwrap()),
+        );
+        let server = Server::new(routes);
+        let current = BuildIdentity {
+            commit: "unpublished".into(),
+            ..BuildIdentity::current()
+        };
+        let result = server
+            .service()
+            .check(Channel::Dev, current, &CancellationToken::default())
+            .await
+            .unwrap();
+        assert!(result.available && !result.build_pending);
+        assert_eq!(result.candidate.unwrap().commit, "b".repeat(40));
+        assert_eq!(
+            server
+                .requests()
+                .iter()
+                .filter(|p| p.starts_with(&prefix))
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test]
     async fn selects_published_development_commit_and_reports_pending_head() {
         let server = Server::new(routes(Channel::Dev, &"c".repeat(40)));
         let current = BuildIdentity {
@@ -1692,7 +1752,7 @@ mod tests {
         let mut routes = routes(Channel::Dev, &"c".repeat(40));
         routes.insert(
             format!(
-                "/repos/{REPOSITORY}/compare/{}...{}",
+                "/repos/{REPOSITORY}/compare/{}...{}?per_page=1&page=2",
                 "c".repeat(40),
                 "b".repeat(40)
             ),
@@ -1720,7 +1780,7 @@ mod tests {
     #[tokio::test]
     async fn rate_limit_is_distinct_from_no_update() {
         let server = Server::new(HashMap::from([(
-            format!("/repos/{REPOSITORY}/commits/dev"),
+            format!("/repos/{REPOSITORY}/git/ref/heads/dev"),
             (429, b"rate limited".to_vec()),
         )]));
         let result = server
@@ -1892,10 +1952,10 @@ mod tests {
         let mut stage_routes = manifest_signature_routes(&manifest);
         stage_routes.insert(route, (200, archive));
         stage_routes.insert(
-            format!("/repos/{REPOSITORY}/commits/dev"),
+            format!("/repos/{REPOSITORY}/git/ref/heads/dev"),
             (
                 200,
-                serde_json::to_vec(&json!({"sha":manifest.commit})).unwrap(),
+                serde_json::to_vec(&json!({"object":{"sha":manifest.commit}})).unwrap(),
             ),
         );
         let server = Server::new(stage_routes);
@@ -1945,10 +2005,10 @@ mod tests {
         let mut stage_routes = manifest_signature_routes(&manifest);
         stage_routes.insert(path, (200, b"bad".to_vec()));
         stage_routes.insert(
-            format!("/repos/{REPOSITORY}/commits/dev"),
+            format!("/repos/{REPOSITORY}/git/ref/heads/dev"),
             (
                 200,
-                serde_json::to_vec(&json!({"sha":manifest.commit})).unwrap(),
+                serde_json::to_vec(&json!({"object":{"sha":manifest.commit}})).unwrap(),
             ),
         );
         let server = Server::new(stage_routes);
