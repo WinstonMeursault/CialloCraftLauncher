@@ -735,15 +735,20 @@ async fn nested_mod_assets_install_without_granting_shared_resource_access() {
         "schematics/house.nbt",
         "CustomSkinLoader/CustomSkinLoader.json",
         "hotai/example/patch.badiff",
+        "tacz/tacz_default_gun/assets/tacz/scripts/ak47_state_machine.lua",
+        "another_mod/models/weapon.json",
     ];
     use std::io::Write;
     let options = zip::write::SimpleFileOptions::default();
     zip.start_file("modrinth.index.json", options).unwrap();
     zip.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"fixture","dependencies":{"minecraft":"1.20.1"}}"#).unwrap();
-    for path in entries
-        .into_iter()
-        .chain(["PCL/Setup.ini", "PCL/config.json"])
-    {
+    for path in entries.into_iter().chain([
+        "PCL/Setup.ini",
+        "PCL/config.json",
+        "PCL/config.v1.yml",
+        "PCL/config.v1.yml.bak",
+        "HMCL/data/profile.json",
+    ]) {
         zip.start_file(format!("overrides/{path}"), options)
             .unwrap();
         zip.write_all(b"fixture").unwrap();
@@ -761,14 +766,21 @@ async fn nested_mod_assets_install_without_granting_shared_resource_access() {
         );
     }
     assert!(!installed.game_directory.join("PCL").exists());
+    assert!(!installed.game_directory.join("HMCL").exists());
     assert_eq!(
         ModpackService::inspect_summary(&archive).unwrap()["skipped_root_files"]
             .as_array()
             .unwrap()
             .len(),
-        2
+        5
     );
     for path in [
+        "another_mod/../escape",
+        ".git/config",
+        "PCL/../bad",
+        "PCL/config.v1.yml",
+        "libraries/dependency.jar",
+        "versions/test/game.json",
         "assets/indexes/game.json",
         "config/../assets/a",
         "config/.ccl/x",
