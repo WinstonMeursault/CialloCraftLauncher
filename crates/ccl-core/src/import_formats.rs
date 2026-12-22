@@ -176,12 +176,6 @@ impl ImportFormatService {
                     .or_else(|| name.strip_prefix(".minecraft/")),
             };
             if let Some(path) = relative
-                && (!path.contains('/')
-                    || (matches!(kind, ArchiveKind::CurseForge)
-                        && path
-                            .split('/')
-                            .next()
-                            .is_some_and(|dir| dir.eq_ignore_ascii_case("pcl"))))
                 && !modpack_format::include_override(path, None)?
             {
                 skipped.push(path.to_owned());
@@ -928,24 +922,6 @@ fn convert_multimc(
             .or_else(|| name.strip_prefix(".minecraft/"));
         let Some(rel) = rel else { continue };
         if entry.is_dir() {
-            continue;
-        }
-        if rel.contains('/')
-            && !matches!(
-                rel.split('/').next().unwrap_or(""),
-                "mods"
-                    | "config"
-                    | "defaultconfigs"
-                    | "resourcepacks"
-                    | "shaderpacks"
-                    | "datapacks"
-                    | "saves"
-                    | "kubejs"
-                    | "schematics"
-                    | "hotai"
-                    | "CustomSkinLoader"
-            )
-        {
             continue;
         }
         if !modpack_format::include_override(rel, context)? {

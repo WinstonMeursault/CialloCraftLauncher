@@ -13,7 +13,7 @@
 - [Microsoft 应用设置与可选登录验收](#microsoft-application)
 - [验证与预览包](#validation)
 - [发行清单与命令](#release)
-- [v0.4.1 发行说明](#release-notes)
+- [v0.4.2 发行说明](#release-notes)
 - [当前功能范围](#scope)
 
 <a id="environment"></a>
@@ -364,7 +364,7 @@ $env:TARGET = $target
 
 ### 开发版
 
-本文档对应 v0.4.1 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
+本文档对应 v0.4.2 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
 
 向 `dev` 推送已验证的提交即可触发 `.github/workflows/release-dev.yml`：
 
@@ -388,17 +388,25 @@ git push origin dev
 
 <a id="release-notes"></a>
 
-## v0.4.1 发行说明
+## v0.4.2 发行说明
 
-以下说明对应 v0.4.1，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
+以下说明对应 v0.4.2，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.4.1
+# CialloCraftLauncher 0.4.2
+
+支持导入模组自定义目录及其内嵌资源，包括 TaCZ 枪械包和 Lua 脚本。Modrinth、CurseForge 和 MultiMC/Prism 导入会跳过附带的 PCL 与 HMCL 配置，包括带版本号的 YAML 文件和备份。
+
+如果导入在 `PCL/config.v1.yml` 处中断，可直接重试原压缩包。预览会列出跳过的文件。仍会拦截路径穿越、符号链接以及对共享游戏资源和启动器数据的覆盖。
+<!-- release-notes:end -->
+
+### v0.4.1 历史发行说明
+
+#### CialloCraftLauncher 0.4.1
 
 自动内存分配会结合 Minecraft 版本、实例内模组 JAR 数量和系统内存压力，改善大型整合包的堆内存上限偏低问题。
 
 在游戏库 → 实例详情 → 启动选项，或通过 `ccl settings memory --instance ID` 查看预计最大 Java 堆。启动时会重新计算，并在运行日志记录依据。已保存的手动值保持不变，选择“自动”并保存即可启用新策略。
-<!-- release-notes:end -->
 
 ### v0.4.0 历史发行说明
 
@@ -578,7 +586,7 @@ CLI 和 GUI 更新清单具有发行密钥的独立签名。安装程序不具�
 
 现有启动器配置、账户和实例元数据无需 schema 迁移即可读取。替换内容前请备份重要存档。Minecraft 真实正版账户验收仍已暂缓，CurseForge 需要用户提供获授权的 API key。托管 CI 和受控启动夹具不代表所有平台的物理机 Minecraft 验收。
 
-`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.4.1；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
+`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.4.2；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
 
 <a id="scope"></a>
 
