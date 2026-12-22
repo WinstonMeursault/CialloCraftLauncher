@@ -475,10 +475,14 @@ async fn root_mod_state_is_installed_and_unknown_extras_are_reported() {
             (manifest, data),
             (&format!("{base}/TrashSlotSaveState.json"), b"{}"),
             (&format!("{base}/notes.txt"), b"extra"),
+            (&format!("{base}/PcL/config.v1.yml.bak"), b"extra"),
+            (&format!("{base}/custom/assets/example/scripts/tool.lua"), b"data"),
         ]);
         let installed = service.import_new(id, &path, &ImportOptionsExt::default(), None).await.unwrap();
         assert_eq!(fs::read(installed.game_directory.join("TrashSlotSaveState.json")).unwrap(), b"{}");
         assert!(!installed.game_directory.join("notes.txt").exists());
-        assert_eq!(ImportFormatService::inspect(&path).unwrap()["skipped_root_files"], serde_json::json!(["notes.txt"]));
+        assert!(!installed.game_directory.join("PcL").exists());
+        assert_eq!(fs::read(installed.game_directory.join("custom/assets/example/scripts/tool.lua")).unwrap(), b"data");
+        assert_eq!(ImportFormatService::inspect(&path).unwrap()["skipped_root_files"], serde_json::json!(["notes.txt", "PcL/config.v1.yml.bak"]));
     }
 }
