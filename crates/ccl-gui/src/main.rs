@@ -280,6 +280,7 @@ fn main() {
             set_visibility,
             initialize_root,
             library_update,
+            memory_preview,
             list_versions,
             list_loaders,
             install_instance,

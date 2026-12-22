@@ -532,6 +532,16 @@ impl GuiOperations {
         }
     }
 
+    pub fn memory_preview(&self, key: &str) -> GuiResult<ccl_core::memory::MemoryDecision> {
+        let entry = self.library_entry(key)?;
+        ccl_core::memory::resolve_instance(
+            ccl_core::memory::MemoryPolicy::AUTO,
+            &entry.minecraft,
+            Some(&entry.game_directory),
+        )
+        .map_err(|e| GuiError::new("memory_allocation_failed", e))
+    }
+
     fn library_entry(&self, key: &str) -> GuiResult<crate::LibraryEntry> {
         crate::discover_entries(&self.root, &self.config.downloads)?
             .into_iter()

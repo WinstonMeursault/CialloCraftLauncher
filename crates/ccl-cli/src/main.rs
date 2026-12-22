@@ -968,23 +968,23 @@ async fn run(cli: &Cli) -> Result<Value> {
                 } => {
                     let instances =
                         InstanceService::new(resolution.path.clone(), config.downloads.clone())?;
-                    let (directory, id) = if let Some(selector) = instance {
+                    let (directory, metadata) = if let Some(selector) = instance {
                         match select_profile_target(&instances, &resolution.path, selector)? {
-                            ProfileTarget::Root(profile) => (
-                                profile.resource_root().to_path_buf(),
-                                profile.id().to_owned(),
-                            ),
-                            ProfileTarget::Managed(id) => (instances.game_directory(&id)?, id),
+                            ProfileTarget::Root(profile) => {
+                                (profile.resource_root().to_path_buf(), profile.metadata())
+                            }
+                            ProfileTarget::Managed(id) => {
+                                let metadata = instances.metadata(&id)?;
+                                (metadata.game_directory.clone(), metadata)
+                            }
                         }
                     } else {
                         let id = version.as_ref().expect("clap requires version or instance");
                         let profile =
                             RootProfile::open(&resolution.path, id).map_err(profile_error)?;
-                        (
-                            profile.resource_root().to_path_buf(),
-                            profile.id().to_owned(),
-                        )
+                        (profile.resource_root().to_path_buf(), profile.metadata())
                     };
+                    let id = metadata.id;
                     let key = ccl_core::memory::profile_key(&directory, &id).map_err(|source| {
                         Error::Io {
                             path: directory.clone(),
@@ -1011,8 +1011,15 @@ async fn run(cli: &Cli) -> Result<Value> {
                         })?;
                     }
                     let current = LauncherConfig::read_or_default(&config_path)?;
+                    let effective = current.launch.memory_policy(&directory, &id, None)?;
+                    let preview = ccl_core::memory::resolve_instance(
+                        effective,
+                        &metadata.minecraft,
+                        Some(&metadata.game_directory),
+                    )
+                    .map_err(Error::InvalidConfig)?;
                     Ok(
-                        json!({"ok":true,"id":id,"override":current.launch.instance_memory.get(&key),"effective":current.launch.memory_policy(&directory, &id, None)?}),
+                        json!({"ok":true,"id":id,"override":current.launch.instance_memory.get(&key),"effective":effective,"preview":preview}),
                     )
                 }
                 SettingsCommand::Show => Ok(
@@ -2608,6 +2615,14 @@ fn print_human(value: &Value) {
             describe(effective),
             describe(&value["override"])
         );
+        if let Ok(preview) =
+            serde_json::from_value::<ccl_core::memory::MemoryDecision>(value["preview"].clone())
+        {
+            println!("{}", preview.description());
+            if let Some(warning) = preview.warning {
+                eprintln!("{warning}");
+            }
+        }
         return;
     }
     if value.get("settings").is_some()
