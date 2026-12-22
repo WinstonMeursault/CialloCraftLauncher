@@ -240,20 +240,22 @@ impl LaunchService {
         let logging_argument = self.prepare_logging(&root, &metadata, &context).await?;
         prepare_asset_projection(&root, &metadata)?;
         check_cancelled(&context)?;
-        let memory = crate::memory::resolve(request.memory).map_err(LaunchError::Memory)?;
+        let working_directory = match &request.working_directory {
+            Some(path) => Some(path.clone()),
+            None => Some(installed_working_directory(&root, &request.version)?),
+        };
+        let minecraft = crate::profiles::launch_minecraft(&root, &request.version, &metadata);
+        let memory = crate::memory::resolve_instance(
+            request.memory,
+            &minecraft,
+            working_directory.as_deref(),
+        )
+        .map_err(LaunchError::Memory)?;
         if let Some(context) = &context {
             context
                 .emit(TaskEvent::Log {
                     stream: "launcher".into(),
-                    line: format!(
-                        "Java maximum heap: {} MiB{}",
-                        memory.max_memory_mb,
-                        if memory.fallback {
-                            " (detection fallback)"
-                        } else {
-                            ""
-                        }
-                    ),
+                    line: memory.description(),
                 })
                 .map_err(|_| LaunchError::Cancelled)?;
             if let Some(warning) = &memory.warning {
@@ -273,10 +275,6 @@ impl LaunchService {
             let _ = fs::remove_dir_all(&natives_directory);
             return Err(error);
         }
-        let working_directory = match &request.working_directory {
-            Some(path) => Some(path.clone()),
-            None => Some(installed_working_directory(&root, &request.version)?),
-        };
         let options = PlanOptions {
             game_directory: root,
             working_directory,
@@ -413,8 +411,9 @@ impl LaunchService {
         context: Option<TaskContext>,
     ) -> Result<LaunchResult, LaunchError> {
         let prepared = self.prepare(request, context.clone()).await?;
-        let mut result = run_process(
+        let mut result = run_process_with_memory(
             &prepared.plan,
+            Some(&prepared.memory),
             &prepared.version,
             &request.game_directory.join(".ccl/logs"),
             context,
@@ -630,6 +629,16 @@ pub async fn run_process(
     log_directory: &Path,
     context: Option<TaskContext>,
 ) -> Result<LaunchResult, LaunchError> {
+    run_process_with_memory(plan, None, version, log_directory, context).await
+}
+
+async fn run_process_with_memory(
+    plan: &LaunchPlan,
+    memory: Option<&crate::memory::MemoryDecision>,
+    version: &str,
+    log_directory: &Path,
+    context: Option<TaskContext>,
+) -> Result<LaunchResult, LaunchError> {
     check_cancelled(&context)?;
     fs::create_dir_all(log_directory).map_err(|source| io(log_directory, source))?;
     let log_directory =
@@ -647,6 +656,12 @@ pub async fn run_process(
             "[CCL] Java heap limit: {heap}; native memory is additional."
         )
         .map_err(|source| io(&log_path, source))?;
+    }
+    if let Some(memory) = memory {
+        writeln!(log, "[CCL] {}", memory.description()).map_err(|e| io(&log_path, e))?;
+        if let Some(warning) = &memory.warning {
+            writeln!(log, "[CCL] {warning}").map_err(|e| io(&log_path, e))?;
+        }
     }
     let log = Arc::new(Mutex::new(log));
     let started_at_ms = now_ms();

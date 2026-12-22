@@ -80,7 +80,7 @@ The `launch` record includes `run_id`, nullable `profile_id`, `version`, `pid`, 
 
 ## Desktop application
 
-The Tauri desktop application is `ccl-gui`, distributed separately from CLI ZIPs. This API reference targets v0.4.0; GitHub Releases is authoritative for package availability. The original v0.2.0 macOS signature limitation and the v0.2.1 bundle-signing fix remain documented in the user guide. Invoke commands through Tauri's `invoke` API. Successful commands return their typed value. A failed command rejects with a serialized `{ "code": "...", "message": "..." }` error; these GUI error codes are separate from CLI error codes and exit statuses.
+The Tauri desktop application is `ccl-gui`, distributed separately from CLI ZIPs. This API reference targets v0.4.1; GitHub Releases is authoritative for package availability. The original v0.2.0 macOS signature limitation and the v0.2.1 bundle-signing fix remain documented in the user guide. Invoke commands through Tauri's `invoke` API. Successful commands return their typed value. A failed command rejects with a serialized `{ "code": "...", "message": "..." }` error; these GUI error codes are separate from CLI error codes and exit statuses.
 
 Common GUI error codes include `setup_required` (confirm a game root), `library_unavailable` (metadata cannot safely be read), `configuration_error`, `task_busy`, `task_not_found`, `task_not_cancellable`, `path_not_selected`, `cancelled`, and `update_error`. Commands may return additional operation-specific codes; consumers should branch on `code`, not localized message text.
 
@@ -148,6 +148,8 @@ Native `ccl-archive-hover` events carry a boolean for supported archive drag fee
 `MemoryPolicy` serializes as `"auto"` or an integer MiB limit (256–131072). `launch_game.memory: null` follows saved instance/global settings; a non-null value overrides them for that launch. `LaunchDefaults.auto_memory` defaults to true; max_memory_mb retains the manual value. Each `LibraryEntry.memory_override` is nullable. `library_update { operation: "memory", key, memory, expected }` saves/removes an override; null means inherit. `expected` is the previously read nullable policy, compared under the core configuration lock to reject stale edits. It returns refreshed Bootstrap. Memory settings never modify game files or library display metadata.
 
 `settings memory [VERSION] [--instance ID] [--set auto|MiB|inherit]` reads or changes the same override, returning id, override and effective policy. VERSION and --instance are mutually exclusive. LaunchRequest.memory in Rust is MemoryPolicy; PreparedLaunch.memory contains policy, max_memory_mb, optional byte-valued snapshot, fallback and warning. Manual requests bypass probing. launch::LaunchError::Memory maps to CLI/GUI memory_allocation_failed (CLI exit 8). run logs record the final heap argument; task logs include fallback warnings. The allocation method and limitations are described in the user guide.
+
+CLI `settings memory` returns the effective decision as `preview`. Desktop IPC `memory_preview({key})` previews automatic mode for a library key even before saving. Both use the launch decision shape. In automatic mode `minecraft`, `mod_count`, `demand_mb`, `cap_mb` (before pressure adjustment) and `pressure` (normal/elevated/critical/unknown) explain the estimate. Manual mode skips counting and probing. Use `max_memory_mb` for the resulting heap in either mode.
 
 <a id="core"></a>
 

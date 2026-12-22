@@ -60,72 +60,221 @@ pub struct MemorySnapshot {
     pub total_bytes: u64,
     pub available_bytes: u64,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pressure {
+    Normal,
+    Elevated,
+    Critical,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MemoryDecision {
     pub policy: MemoryPolicy,
     pub max_memory_mb: u32,
     pub snapshot: Option<MemorySnapshot>,
     pub fallback: bool,
     pub warning: Option<String>,
+    pub minecraft: String,
+    pub mod_count: u32,
+    pub demand_mb: u32,
+    pub cap_mb: u32,
+    pub pressure: Pressure,
+}
+
+impl MemoryDecision {
+    pub fn description(&self) -> String {
+        if matches!(self.policy, MemoryPolicy::Manual(_)) {
+            return format!("Manual Java heap: {} MiB", self.max_memory_mb);
+        }
+        let (total, available) = self
+            .snapshot
+            .map(|s| (s.total_bytes / MIB, s.available_bytes / MIB))
+            .unwrap_or_default();
+        format!(
+            "Auto heap: Minecraft {}, {} mod JARs, demand {} MiB, total {total} MiB, available {available} MiB, cap {} MiB, pressure {:?}, heap {} MiB{}",
+            self.minecraft,
+            self.mod_count,
+            self.demand_mb,
+            self.cap_mb,
+            self.pressure,
+            self.max_memory_mb,
+            if self.fallback {
+                " (detection fallback)"
+            } else {
+                ""
+            }
+        )
+    }
+}
+
+fn demand(version: &str, count: u32) -> u32 {
+    let mut parts = version.split(['.', '-']);
+    let base = match (
+        parts.next(),
+        parts.next().and_then(|s| s.parse::<u32>().ok()),
+    ) {
+        (Some("1"), Some(0..=7)) => 1024,
+        (Some("1"), Some(8..=12)) => 1536,
+        (Some("1"), Some(13..=16)) => 2048,
+        (Some("1"), Some(17..=19)) => 2560,
+        _ => 3072,
+    };
+    let mut remaining = count;
+    let mut budget: u32 = base;
+    for (width, cost) in [(50, 20), (100, 16), (150, 12), (200, 8), (u32::MAX, 4)] {
+        let n = remaining.min(width);
+        budget = budget.saturating_add(n.saturating_mul(cost));
+        remaining -= n;
+    }
+    budget
+}
+
+fn enabled_mods(directory: &Path) -> u32 {
+    std::fs::read_dir(directory.join("mods"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"))
+                && entry.path().is_file()
+        })
+        .count() as u32
+}
+
+fn pressure_from_available(snapshot: MemorySnapshot) -> Pressure {
+    let available = snapshot.available_bytes / MIB;
+    let total = snapshot.total_bytes / MIB;
+    if available < 1024 || available * 10 < total {
+        Pressure::Critical
+    } else if available * 5 < total {
+        Pressure::Elevated
+    } else {
+        Pressure::Normal
+    }
+}
+
+fn system_pressure(snapshot: MemorySnapshot) -> Pressure {
+    #[cfg(target_os = "macos")]
+    {
+        let mut level = 0i32;
+        let mut size = std::mem::size_of_val(&level);
+        // SAFETY: sysctl writes at most the supplied integer buffer length.
+        if unsafe {
+            libc::sysctlbyname(
+                c"kern.memorystatus_vm_pressure_level".as_ptr(),
+                (&mut level as *mut i32).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0
+        {
+            match level {
+                1 => return Pressure::Normal,
+                2 => return Pressure::Elevated,
+                4 => return Pressure::Critical,
+                _ => {}
+            }
+        }
+    }
+    pressure_from_available(snapshot)
+}
+
+fn budget(
+    policy: MemoryPolicy,
+    minecraft: &str,
+    mod_count: u32,
+    snapshot: Option<MemorySnapshot>,
+    pressure: Pressure,
+) -> Result<MemoryDecision, String> {
+    policy.validate()?;
+    let mut decision = MemoryDecision {
+        policy,
+        minecraft: minecraft.into(),
+        mod_count,
+        snapshot,
+        pressure,
+        max_memory_mb: 2048,
+        demand_mb: 0,
+        cap_mb: 0,
+        fallback: false,
+        warning: None,
+    };
+    if let MemoryPolicy::Manual(mb) = policy {
+        decision.max_memory_mb = mb;
+        return Ok(decision);
+    }
+    decision.demand_mb = demand(minecraft, mod_count);
+    let Some(stats) = snapshot.filter(|s| s.total_bytes > 0 && s.available_bytes <= s.total_bytes)
+    else {
+        decision.fallback = true;
+        decision.warning = Some("Memory detection unavailable; using 2048 MiB.".into());
+        return Ok(decision);
+    };
+    let limit = if cfg!(target_pointer_width = "32") {
+        1536
+    } else {
+        16384
+    };
+    decision.cap_mb = (stats.total_bytes / MIB / 2).min(limit) as u32;
+    let target = decision.demand_mb.min(decision.cap_mb);
+    let adjusted = match pressure {
+        Pressure::Elevated => target * 4 / 5,
+        Pressure::Critical => (target * 4 / 5)
+            .min((stats.available_bytes / MIB).saturating_sub(512).min(16384) as u32),
+        _ => target,
+    };
+    decision.max_memory_mb = (adjusted / 256 * 256).max(MIN_LAUNCH_MEMORY_MB);
+    if pressure == Pressure::Critical
+        || decision.max_memory_mb * 4 < decision.demand_mb.saturating_mul(3)
+    {
+        decision.warning = Some("Limited memory for this instance. Close other applications if startup or gameplay is unstable.".into());
+    }
+    Ok(decision)
 }
 
 pub fn decide(
     policy: MemoryPolicy,
     snapshot: Result<MemorySnapshot, String>,
 ) -> Result<MemoryDecision, String> {
-    policy.validate()?;
-    if let MemoryPolicy::Manual(mb) = policy {
-        return Ok(MemoryDecision {
-            policy,
-            max_memory_mb: mb,
-            snapshot: None,
-            fallback: false,
-            warning: None,
-        });
-    }
-    let snapshot = match snapshot {
-        Ok(value) if value.total_bytes > 0 && value.available_bytes <= value.total_bytes => value,
-        error => {
-            return Ok(MemoryDecision {
-                policy,
-                max_memory_mb: 2048,
-                snapshot: None,
-                fallback: true,
-                warning: Some(format!(
-                    "Memory detection unavailable; using 2048 MiB. Close other applications or choose a manual limit if needed. {}",
-                    error
-                        .err()
-                        .unwrap_or_else(|| "Invalid physical memory statistics".into())
-                )),
-            });
-        }
-    };
-    let usable_mb = (snapshot.available_bytes / MIB).saturating_sub(1024);
-    let suggested = if usable_mb <= 8192 {
-        usable_mb * 4 / 5
-    } else {
-        (8192 * 4 + usable_mb - 8192) / 5
-    };
-    let mb = suggested.min(16384) / 256 * 256;
-    if mb < u64::from(MIN_LAUNCH_MEMORY_MB) {
-        return Err("Not enough available memory for automatic allocation after reserving 1 GiB. Close other applications or choose a manual limit.".into());
-    }
-    Ok(MemoryDecision {
+    let stats = snapshot.ok();
+    budget(
         policy,
-        max_memory_mb: mb as u32,
-        snapshot: Some(snapshot),
-        fallback: false,
-        warning: None,
-    })
+        "Unknown",
+        0,
+        stats,
+        stats
+            .map(pressure_from_available)
+            .unwrap_or(Pressure::Unknown),
+    )
 }
 
 pub fn resolve(policy: MemoryPolicy) -> Result<MemoryDecision, String> {
-    // Manual allocations do not depend on platform probes.
+    resolve_instance(policy, "Unknown", None)
+}
+
+pub fn resolve_instance(
+    policy: MemoryPolicy,
+    minecraft: &str,
+    mod_directory_parent: Option<&Path>,
+) -> Result<MemoryDecision, String> {
     if matches!(policy, MemoryPolicy::Manual(_)) {
-        decide(policy, Err(String::new()))
-    } else {
-        decide(policy, probe())
+        return budget(policy, minecraft, 0, None, Pressure::Unknown);
     }
+    let count = mod_directory_parent.map(enabled_mods).unwrap_or_default();
+    let stats = probe().ok();
+    budget(
+        policy,
+        minecraft,
+        count,
+        stats,
+        stats.map(system_pressure).unwrap_or(Pressure::Unknown),
+    )
 }
 
 /// Stable across display-name changes; callers use the actual instance ID, not a loader revision.
@@ -150,7 +299,7 @@ pub fn probe() -> Result<MemorySnapshot, String> {
         }
         Ok(MemorySnapshot {
             total_bytes: status.ullTotalPhys,
-            available_bytes: status.ullAvailPhys,
+            available_bytes: status.ullAvailPhys.min(status.ullAvailPageFile),
         })
     }
 }
@@ -353,24 +502,76 @@ pub fn probe() -> Result<MemorySnapshot, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn automatic(available_mb: u64) -> Result<MemoryDecision, String> {
-        decide(
-            MemoryPolicy::AUTO,
-            Ok(MemorySnapshot {
-                total_bytes: available_mb * MIB,
-                available_bytes: available_mb * MIB,
-            }),
-        )
-    }
     #[test]
-    fn budgets_reserve_rounding_and_cap_without_inflating_low_memory() {
-        assert!(automatic(1024).is_err());
-        assert!(automatic(1343).is_err());
-        assert_eq!(automatic(1344).unwrap().max_memory_mb, 256);
-        assert_eq!(automatic(4096).unwrap().max_memory_mb, 2304);
-        assert_eq!(automatic(9216).unwrap().max_memory_mb, 6400);
-        assert_eq!(automatic(17408).unwrap().max_memory_mb, 8192);
-        assert_eq!(automatic(131072).unwrap().max_memory_mb, 16384);
+    fn large_pack_on_16_gib_uses_eight_gib_even_with_4_gib_available() {
+        let result = budget(
+            MemoryPolicy::AUTO,
+            "1.20.1",
+            515,
+            Some(MemorySnapshot {
+                total_bytes: 16384 * MIB,
+                available_bytes: 4352 * MIB,
+            }),
+            Pressure::Normal,
+        )
+        .unwrap();
+        assert_eq!(result.demand_mb, 9132);
+        assert_eq!(result.max_memory_mb, 8192);
+    }
+
+    #[test]
+    fn version_tiers_pressure_and_low_memory_are_advisory() {
+        for (version, mb) in [
+            ("1.7.10", 1024),
+            ("1.12.2", 1536),
+            ("1.16.5", 2048),
+            ("1.19.4", 2560),
+            ("1.20.1", 3072),
+            ("26.1", 3072),
+        ] {
+            assert_eq!(demand(version, 0), mb);
+        }
+        assert_eq!(demand("1.20", 100), 4872);
+        let calc = |total, available, count| {
+            let stats = MemorySnapshot {
+                total_bytes: total * MIB,
+                available_bytes: available * MIB,
+            };
+            budget(
+                MemoryPolicy::AUTO,
+                "1.20",
+                count,
+                Some(stats),
+                pressure_from_available(stats),
+            )
+            .unwrap()
+        };
+        assert_eq!(calc(16384, 8192, 0).max_memory_mb, 3072);
+        assert_eq!(calc(16384, 2400, 515).max_memory_mb, 6400);
+        assert_eq!(calc(32768, 16384, 515).max_memory_mb, 8960);
+        assert_eq!(calc(65536, 32768, 5000).max_memory_mb, 16384);
+        let low = calc(8192, 700, 515);
+        assert_eq!(low.max_memory_mb, 256);
+        assert!(low.warning.is_some());
+        assert!(calc(8192, 6000, 515).warning.is_some());
+    }
+
+    #[test]
+    fn counts_only_active_jars_in_runtime() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("mods");
+        std::fs::create_dir_all(dir.join("directory.jar")).unwrap();
+        for file in [
+            "one.jar",
+            "TWO.JAR",
+            "disabled.jar.disabled",
+            "partial.jar.part",
+            "cached.jar.lock",
+        ] {
+            std::fs::write(dir.join(file), []).unwrap();
+        }
+        assert_eq!(enabled_mods(temp.path()), 2);
+        assert_eq!(enabled_mods(&dir), 0);
     }
     #[test]
     fn manual_is_authoritative_and_probe_failure_is_reported() {

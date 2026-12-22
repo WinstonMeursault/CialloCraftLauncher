@@ -80,7 +80,7 @@ ccl [--json] [--network-offline] [--game-dir PATH] [--config PATH] <doctor|diagn
 
 ## 桌面应用
 
-Tauri 桌面应用为 `ccl-gui`，与 CLI ZIP 分开分发。本文接口参考对应 v0.4.0；程序包可用状态以 GitHub Releases 为准。原始 v0.2.0 macOS 签名限制和 v0.2.1 应用包签名修正仍见使用指南。通过 Tauri 的 `invoke` API 调用命令。成功时返回类型化数据；失败时以 `{ "code": "...", "message": "..." }` 格式拒绝调用。GUI 错误码与 CLI 错误码和退出码分开。
+Tauri 桌面应用为 `ccl-gui`，与 CLI ZIP 分开分发。本文接口参考对应 v0.4.1；程序包可用状态以 GitHub Releases 为准。原始 v0.2.0 macOS 签名限制和 v0.2.1 应用包签名修正仍见使用指南。通过 Tauri 的 `invoke` API 调用命令。成功时返回类型化数据；失败时以 `{ "code": "...", "message": "..." }` 格式拒绝调用。GUI 错误码与 CLI 错误码和退出码分开。
 
 常见 GUI 错误码包括 `setup_required`（确认游戏根目录）、`library_unavailable`（无法安全读取元数据）、`configuration_error`、`task_busy`、`task_not_found`、`task_not_cancellable`、`path_not_selected`、`cancelled` 和 `update_error`。命令还可能返回其他操作专属错误码；调用方应按 `code` 而不是本地化后的消息文本分支处理。
 
@@ -148,6 +148,8 @@ GUI 中离线身份选项与持久化网络离线设置分开。`set_network_off
 `MemoryPolicy` 序列化为 `"auto"` 或整数 MiB（256–131072）。`launch_game.memory: null` 跟随已保存的实例/全局设置，非 null 值覆盖本次启动。`LaunchDefaults.auto_memory` 默认 true，max_memory_mb 保留手动值。每个 `LibraryEntry.memory_override` 可空。`library_update { operation: "memory", key, memory, expected }` 保存或清除覆盖，null 表示跟随全局。`expected` 是先前读取的可空策略，在核心配置锁内比较，拒绝过期编辑；返回刷新后的 Bootstrap。内存设置不改写游戏文件或游戏库显示元数据。
 
 `settings memory [VERSION] [--instance ID] [--set auto|MiB|inherit]` 读取或修改同一覆盖，返回 id、override、effective 策略。VERSION 与 --instance 互斥。Rust LaunchRequest.memory 为 MemoryPolicy；PreparedLaunch.memory 包含 policy、max_memory_mb、以字节计的可空 snapshot、fallback 和 warning。手动请求跳过检测。launch::LaunchError::Memory 映射为 CLI/GUI memory_allocation_failed（CLI 退出码 8）。运行日志记录最终堆参数，任务日志包含回退警告；分配算法及限制见使用指南。
+
+CLI 的 `settings memory` 通过 `preview` 返回生效策略的预估结果。桌面 IPC `memory_preview({key})` 按游戏库 key 预览自动分配，无需先保存。两者与启动决策结构一致。自动模式下，`minecraft`、`mod_count`、`demand_mb`、`cap_mb`（压力调整前的上限）和 `pressure`（normal/elevated/critical/unknown）说明预估依据。手动模式跳过计数和内存检测。两种模式均通过 `max_memory_mb` 读取最终堆上限。
 
 <a id="core"></a>
 
