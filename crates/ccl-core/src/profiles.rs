@@ -1318,6 +1318,20 @@ fn loader_minecraft_version(
         })
     })
 }
+pub(crate) fn launch_minecraft(root: &Path, id: &str, metadata: &VersionMetadata) -> String {
+    let raw = serde_json::json!({
+        "inheritsFrom":metadata.inherits_from,
+        "jar":metadata.extra.get("jar"),
+        "minecraftVersion":metadata.extra.get("minecraftVersion"),
+        "clientVersion":metadata.extra.get("clientVersion")
+    });
+    let mut raw = raw;
+    raw.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+    let loader = detect_loader(id, metadata, id).0;
+    resolve_minecraft(root, id, &raw, &metadata.libraries, loader)
+        .unwrap_or_else(|| "Unknown".into())
+}
+
 fn resolve_minecraft(
     root: &Path,
     id: &str,
