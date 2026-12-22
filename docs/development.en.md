@@ -13,7 +13,7 @@
 - [Microsoft application setup and optional sign-in validation](#microsoft-application)
 - [Validation and preview packages](#validation)
 - [Release checklist and commands](#release)
-- [v0.4.0 release notes](#release-notes)
+- [v0.4.1 release notes](#release-notes)
 - [Current feature scope](#scope)
 
 <a id="environment"></a>
@@ -43,7 +43,7 @@ cargo run -p ccl-cli -- --help
 
 User workflows are in the [user guide](user-guide.en.md); commands, output and core services are in the [API reference](api.en.md).
 
-### Automatic memory (v0.3.2)
+### Automatic memory (v0.4.1)
 
 `memory` owns the pure budget function, serializable policy/decision and platform probes. Windows uses GlobalMemoryStatusEx; macOS uses sysctl and Mach statistics through small native FFI calls; Linux reads procfs and resolves v1/v2 cgroup mounts/membership plus ancestor limits. No monitoring daemon, shell memory command or hardware inventory dependency is added. libc is a macOS-only direct dependency; windows-sys enables the memory-status feature.
 
@@ -51,7 +51,9 @@ macOS accepts older valid Mach statistics revisions by checking only the counter
 
 The core config retains the manual value separately from auto_memory=true and stores per-profile policies under instance_memory. ConfigStore provides atomic, process-locked edits; GUI expected-value checks prevent stale instance edits. The launch service resolves the final budget after resource preparation and before native extraction/plan construction. PlanOptions continues to accept a numeric resolved maximum. Default launch behavior is automatic in core config, CLI and GUI.
 
-Tests cover reserve/rounding/cap/low-memory and fallback cases, Linux byte units/limits, native probes on each CI host, setting precedence and persistence, CLI auto/numeric/inherit, GUI request shape and per-instance stale-edit rejection, and conflicting JVM heap aliases. GUI acceptance should verify automatic defaults, hidden manual input, explicit save, global/instance switching and unchanged home layout. Keep test windows and data isolated; do not install a QA app into Applications.
+The launch and preview paths use `resolve_instance` with the runtime directory. macOS prefers the kernel pressure level. The fallback and other platforms treat available RAM below 1 GiB or 10% as critical and below 20% as elevated. Windows takes the smaller of physical availability and remaining commit. Linux applies cgroup limits before the calculation.
+
+Tests cover version tiers/mod counts/pressure/rounding/cap/low-memory and fallback cases, Linux byte units/limits, native probes on each CI host, setting precedence and persistence, CLI auto/numeric/inherit, GUI request shape and per-instance stale-edit rejection, and conflicting JVM heap aliases. GUI acceptance should verify automatic defaults, hidden manual input, explicit save, global/instance switching and unchanged home layout. Keep test windows and data isolated; do not install a QA app into Applications.
 
 ### Release builds and cache verification
 
@@ -358,7 +360,7 @@ An ordinary local build has an unpublished commit identity unless the release bu
 
 ### Developer builds
 
-These guides target the v0.4.0 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
+These guides target the v0.4.1 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
 
 Push a validated commit to `dev` to start `.github/workflows/release-dev.yml`:
 
@@ -382,17 +384,25 @@ The workflow requires the tested commit to remain the current `dev` tip while al
 
 <a id="release-notes"></a>
 
-## v0.4.0 release notes
+## v0.4.1 release notes
 
-These notes target v0.4.0 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
+These notes target v0.4.1 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.4.0
+# CialloCraftLauncher 0.4.1
+
+Automatic memory sizing now uses the Minecraft version, the number of mod JARs in the instance, and system memory pressure. This addresses low heap limits on large modpacks.
+
+Preview the maximum Java heap in Library → Instance details → Launch options or with `ccl settings memory --instance ID`. The launcher recalculates it at launch and records the decision in the run log. Existing manual limits are preserved. Select Automatic and save to use the new policy.
+<!-- release-notes:end -->
+
+### v0.4.0 release notes (historical)
+
+#### CialloCraftLauncher 0.4.0
 
 Fix CLI and desktop update checks that failed as the GitHub release history grew. Both updaters fetch ten releases at a time and stop after finding a compatible signed build on the selected branch.
 
 If your current updater reports “Update response exceeds size limit”, download the v0.4.0 installer or CLI ZIP for your platform from this release and install it manually once. Existing game directories and settings can be reused.
-<!-- release-notes:end -->
 
 ### v0.3.7 release notes (historical)
 
@@ -564,7 +574,7 @@ Packages cover Windows x86_64 (CLI ZIP / GUI NSIS), macOS arm64 (CLI ZIP / GUI D
 
 Existing launcher configuration, accounts and instance metadata remain readable without a schema migration. Back up important worlds before operations that replace content. Genuine-account Minecraft acceptance remains deferred, and CurseForge requires a user-supplied authorized API key. Hosted CI and controlled launch fixtures do not establish physical Minecraft acceptance on every platform.
 
-`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.4.0; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
+`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.4.1; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
 
 <a id="scope"></a>
 

@@ -644,6 +644,11 @@ async fn unicode_instance_name_roundtrips_through_library_and_dry_run_launch() {
         .find(|entry| entry.id == display_id && entry.has_revision_storage)
         .expect("revision-backed profile is discovered in the library");
     assert!(entry.key.starts_with("instance:"));
+    fs::create_dir_all(entry.game_directory.join("mods")).unwrap();
+    fs::write(entry.game_directory.join("mods/example.jar"), "").unwrap();
+    let preview = operations.memory_preview(&entry.key).unwrap();
+    assert_eq!(preview.mod_count, 1);
+    assert_eq!(preview.demand_mb, 3092);
     let descriptor_hash = entry.key.strip_prefix("instance:").unwrap();
     assert_eq!(descriptor_hash.len(), 64);
     assert!(

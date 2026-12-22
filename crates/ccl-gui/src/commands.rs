@@ -129,6 +129,12 @@ fn account_service(config: &std::path::Path) -> Result<AccountService<OsSecretSt
     Ok(AccountService::new(config, Arc::new(vault), config_data))
 }
 #[tauri::command]
+async fn memory_preview(state: State<'_, DesktopState>, key: String) -> Result<ccl_core::memory::MemoryDecision, GuiError> {
+    let operations = operations_blocking(&state).await?;
+    tauri::async_runtime::spawn_blocking(move || operations.memory_preview(&key))
+        .await.map_err(|_| GuiError::new("worker_error", "Memory preview worker stopped"))?
+}
+#[tauri::command]
 async fn library_update(
     state: State<'_, DesktopState>,
     request: ccl_gui::catalog::CatalogRequest,

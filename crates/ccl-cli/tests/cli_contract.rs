@@ -1343,6 +1343,12 @@ fn memory_overrides_are_shared_persistent_and_default_to_auto() {
         json_output(&output)["settings"]["launch"]["auto_memory"],
         true
     );
+    let managed = write_managed_instance(&game, "pack");
+    fs::create_dir_all(managed.join("mods")).unwrap();
+    fs::write(managed.join("mods/example.jar"), "").unwrap();
+    let preview = json_output(&run(&["settings", "memory", "--instance", "pack"]));
+    assert_eq!(preview["preview"]["mod_count"], 1);
+    assert_eq!(preview["preview"]["demand_mb"], 3092);
     for (value, expected) in [
         ("4096", serde_json::json!(4096)),
         ("auto", serde_json::json!("auto")),

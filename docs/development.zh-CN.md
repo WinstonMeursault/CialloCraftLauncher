@@ -13,7 +13,7 @@
 - [Microsoft 应用设置与可选登录验收](#microsoft-application)
 - [验证与预览包](#validation)
 - [发行清单与命令](#release)
-- [v0.4.0 发行说明](#release-notes)
+- [v0.4.1 发行说明](#release-notes)
 - [当前功能范围](#scope)
 
 <a id="environment"></a>
@@ -43,7 +43,7 @@ cargo run -p ccl-cli -- --help
 
 用户流程见[使用指南](user-guide.zh-CN.md)，命令、输出及核心服务见 [API 文档](api.zh-CN.md)。
 
-### 自动内存（v0.3.2）
+### 自动内存（v0.4.1）
 
 `memory` 模块负责纯预算函数、可序列化策略/结果和平台检测。Windows 使用 GlobalMemoryStatusEx；macOS 通过少量原生 FFI 调用 sysctl 和 Mach 统计；Linux 读取 procfs，解析 v1/v2 cgroup 挂载/成员关系及祖先限额。不增加监控后台任务、shell 内存命令或硬件清单依赖。libc 仅作为 macOS 直接依赖；windows-sys 启用内存状态功能。
 
@@ -51,7 +51,9 @@ macOS 按实际读取的计数字段前缀校验 Mach 回复长度，接受旧�
 
 核心配置将手动值与 auto_memory=true 分开保留，实例策略存入 instance_memory。ConfigStore 提供进程锁与原子写入；GUI expected 比较拒绝过期实例编辑。启动服务在资源准备后、原生库提取/构建参数前解析最终预算；PlanOptions 继续接受已解析的数值上限。核心配置、CLI、GUI 的默认启动行为均为自动。
 
-测试覆盖余量/取整/上限/低内存与回退、Linux 字节单位/限额、各 CI 主机原生检测、设置优先级与持久化、CLI auto/数值/inherit、GUI 请求形状及实例过期编辑拒绝，以及冲突 JVM 堆参数别名。GUI 验收需检查自动默认值、隐藏手动输入、明确保存、全局/实例切换，以及首页布局不变。测试窗口和数据应隔离，不在 Applications 安装 QA 应用。
+启动与预览均将运行目录传入 `resolve_instance`。macOS 优先读取内核内存压力。回退检测和其他平台在可用内存低于 1 GiB 或 10% 时判为压力很高，低于 20% 时判为压力偏高。Windows 取可用物理内存和剩余提交额度的较小值。Linux 在计算前应用 cgroup 限额。
+
+测试覆盖版本分档/模组计数/内存压力/取整/上限/低内存与回退、Linux 字节单位/限额、各 CI 主机原生检测、设置优先级与持久化、CLI auto/数值/inherit、GUI 请求形状及实例过期编辑拒绝，以及冲突 JVM 堆参数别名。GUI 验收需检查自动默认值、隐藏手动输入、明确保存、全局/实例切换，以及首页布局不变。测试窗口和数据应隔离，不在 Applications 安装 QA 应用。
 
 ### 发行构建与缓存校验
 
@@ -362,7 +364,7 @@ $env:TARGET = $target
 
 ### 开发版
 
-本文档对应 v0.4.0 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
+本文档对应 v0.4.1 GUI 和 CLI 发行目标。程序包可用状态以 GitHub Releases 为准。开发预发行版可能包含较新改动。
 
 向 `dev` 推送已验证的提交即可触发 `.github/workflows/release-dev.yml`：
 
@@ -386,17 +388,25 @@ git push origin dev
 
 <a id="release-notes"></a>
 
-## v0.4.0 发行说明
+## v0.4.1 发行说明
 
-以下说明对应 v0.4.0，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
+以下说明对应 v0.4.1，供获批准的稳定版发行工作流使用。发布状态以 GitHub Releases 为准。原始 v0.2.0 资产保持不变。
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.4.0
+# CialloCraftLauncher 0.4.1
+
+自动内存分配会结合 Minecraft 版本、实例内模组 JAR 数量和系统内存压力，改善大型整合包的堆内存上限偏低问题。
+
+在游戏库 → 实例详情 → 启动选项，或通过 `ccl settings memory --instance ID` 查看预计最大 Java 堆。启动时会重新计算，并在运行日志记录依据。已保存的手动值保持不变，选择“自动”并保存即可启用新策略。
+<!-- release-notes:end -->
+
+### v0.4.0 历史发行说明
+
+#### CialloCraftLauncher 0.4.0
 
 修复 GitHub 发行记录增多后，CLI 和桌面端检查更新时提示响应过大的问题。两个更新器每次查询 10 个版本，找到所选分支上适用且签名有效的构建后停止翻页。
 
 如果旧版更新器提示“Update response exceeds size limit”，请从本次发布中下载对应平台的 v0.4.0 安装包或 CLI ZIP，手动更新一次。原有游戏目录和设置可以继续使用。
-<!-- release-notes:end -->
 
 ### v0.3.7 历史发行说明
 
@@ -568,7 +578,7 @@ CLI 和 GUI 更新清单具有发行密钥的独立签名。安装程序不具�
 
 现有启动器配置、账户和实例元数据无需 schema 迁移即可读取。替换内容前请备份重要存档。Minecraft 真实正版账户验收仍已暂缓，CurseForge 需要用户提供获授权的 API key。托管 CI 和受控启动夹具不代表所有平台的物理机 Minecraft 验收。
 
-`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.4.0；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
+`scripts/release-notes.py` 会提取标记间的中英文正文，确认标题版本号与指定程序包版本一致，再合并为 `.github/workflows/release-stable.yml` 使用的 GitHub 发行说明。请保持两段标记内容准确，并让标题版本号与 Cargo package 版本一致。以上内容对应 v0.4.1；发布仍须经过获批准的稳定版工作流。未来发行前要检查当前三个平台的性能制品；调查疑似退化时，可选择基线运行 Linux 配对比较。历史验收结果不能证明当前发行提交的性能。
 
 <a id="scope"></a>
 
