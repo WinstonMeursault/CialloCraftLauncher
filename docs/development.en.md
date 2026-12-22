@@ -13,7 +13,7 @@
 - [Microsoft application setup and optional sign-in validation](#microsoft-application)
 - [Validation and preview packages](#validation)
 - [Release checklist and commands](#release)
-- [v0.4.1 release notes](#release-notes)
+- [v0.4.2 release notes](#release-notes)
 - [Current feature scope](#scope)
 
 <a id="environment"></a>
@@ -360,7 +360,7 @@ An ordinary local build has an unpublished commit identity unless the release bu
 
 ### Developer builds
 
-These guides target the v0.4.1 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
+These guides target the v0.4.2 GUI and CLI release. GitHub Releases is authoritative for package availability. Developer prereleases may contain newer changes.
 
 Push a validated commit to `dev` to start `.github/workflows/release-dev.yml`:
 
@@ -384,17 +384,25 @@ The workflow requires the tested commit to remain the current `dev` tip while al
 
 <a id="release-notes"></a>
 
-## v0.4.1 release notes
+## v0.4.2 release notes
 
-These notes target v0.4.1 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
+These notes target v0.4.2 and are prepared for the authorized stable-release workflow. GitHub Releases is authoritative for publication status. Original v0.2.0 assets remain unchanged.
 
 <!-- release-notes:start -->
-# CialloCraftLauncher 0.4.1
+# CialloCraftLauncher 0.4.2
+
+Import custom mod directories and nested resources such as TaCZ gun packs and Lua scripts. Modrinth, CurseForge and MultiMC/Prism imports now skip bundled PCL and HMCL settings, including versioned YAML files and backups.
+
+If import stopped at `PCL/config.v1.yml`, retry with the original archive. The preview lists skipped files. Checks for path traversal, symbolic links, shared game resources and launcher data remain in place.
+<!-- release-notes:end -->
+
+### v0.4.1 release notes (historical)
+
+#### CialloCraftLauncher 0.4.1
 
 Automatic memory sizing now uses the Minecraft version, the number of mod JARs in the instance, and system memory pressure. This addresses low heap limits on large modpacks.
 
 Preview the maximum Java heap in Library → Instance details → Launch options or with `ccl settings memory --instance ID`. The launcher recalculates it at launch and records the decision in the run log. Existing manual limits are preserved. Select Automatic and save to use the new policy.
-<!-- release-notes:end -->
 
 ### v0.4.0 release notes (historical)
 
@@ -574,7 +582,7 @@ Packages cover Windows x86_64 (CLI ZIP / GUI NSIS), macOS arm64 (CLI ZIP / GUI D
 
 Existing launcher configuration, accounts and instance metadata remain readable without a schema migration. Back up important worlds before operations that replace content. Genuine-account Minecraft acceptance remains deferred, and CurseForge requires a user-supplied authorized API key. Hosted CI and controlled launch fixtures do not establish physical Minecraft acceptance on every platform.
 
-`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.4.1; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
+`scripts/release-notes.py` extracts the marked English and Chinese bodies, checks that their titles match the requested package version, and combines them for `.github/workflows/release-stable.yml` to use as the GitHub release notes. Keep both marked sections accurate and their version titles synchronized with the Cargo package version. These notes target v0.4.2; publication requires the approved stable workflow. Review current all-platform performance artifacts before a future release; use the paired Linux comparison with a selected baseline when investigating a suspected regression. Historical acceptance results do not establish performance for a release commit.
 
 <a id="scope"></a>
 

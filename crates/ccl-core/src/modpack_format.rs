@@ -262,19 +262,6 @@ pub(crate) fn include_override(
         }
     }
     let first = parts[0].to_ascii_lowercase();
-    let allowed_dir = [
-        "mods",
-        "resourcepacks",
-        "shaderpacks",
-        "config",
-        "defaultconfigs",
-        "datapacks",
-        "saves",
-        "kubejs",
-        "schematics",
-        "customskinloader",
-        "hotai",
-    ];
     let allowed_root_file = [
         "options.txt",
         "servers.dat",
@@ -285,13 +272,12 @@ pub(crate) fn include_override(
         "usercache.json",
         "realms_persistence.json",
     ];
-    if matches!(
-        path.to_ascii_lowercase().as_str(),
-        "pcl/setup.ini" | "pcl/config.json"
-    ) {
+    if parts.len() > 1 && matches!(first.as_str(), "pcl" | "hmcl" | ".hmcl") {
         return skip_extra(path, context);
     }
-    if first == "assets" || (parts.len() > 1 && !allowed_dir.contains(&first.as_str())) {
+    // Mods own custom directories and may contain nested assets and scripts.
+    // Keep shared resources and launcher state outside the pack's control.
+    if first.starts_with('.') || matches!(first.as_str(), "assets" | "scripts") {
         return Err(unsafe_path());
     }
     let forbidden = [
@@ -307,7 +293,6 @@ pub(crate) fn include_override(
         "launcher_accounts.json",
         "accounts.json",
         "credentials",
-        "scripts",
     ];
     if parts
         .iter()
@@ -315,10 +300,20 @@ pub(crate) fn include_override(
     {
         return Err(unsafe_path());
     }
+    let extension = parts
+        .last()
+        .unwrap()
+        .rsplit_once('.')
+        .map_or("", |(_, ext)| ext)
+        .to_ascii_lowercase();
+    if matches!(
+        extension.as_str(),
+        "exe" | "bat" | "cmd" | "com" | "ps1" | "sh" | "command" | "vbs" | "lnk"
+    ) {
+        return Err(unsafe_path());
+    }
     if parts.len() == 1 && !allowed_root_file.contains(&first.as_str()) {
-        let extension = first.rsplit_once('.').map_or("", |(_, ext)| ext);
-        if first.starts_with('.')
-            || first.starts_with("launcher")
+        if first.starts_with("launcher")
             || first.starts_with("hmcl")
             || first.starts_with("ccl.")
             || matches!(
@@ -343,33 +338,19 @@ pub(crate) fn include_override(
             .iter()
             .any(|key| first.contains(key))
             || matches!(
-                extension,
-                "exe"
-                    | "dll"
-                    | "jar"
-                    | "bat"
-                    | "cmd"
-                    | "com"
-                    | "ps1"
-                    | "sh"
-                    | "command"
-                    | "js"
-                    | "vbs"
-                    | "py"
-                    | "so"
-                    | "dylib"
-                    | "lnk"
+                extension.as_str(),
+                "dll" | "jar" | "js" | "py" | "so" | "dylib"
             )
         {
             return Err(unsafe_path());
         }
-        let state_json = matches!(extension, "json" | "json5")
+        let state_json = matches!(extension.as_str(), "json" | "json5")
             && first.rsplit_once('.').is_some_and(|(stem, _)| {
                 ["state", "config", "settings", "options", "preferences"]
                     .iter()
                     .any(|suffix| stem.ends_with(suffix))
             });
-        if !state_json && !matches!(extension, "cfg" | "toml" | "ini" | "properties") {
+        if !state_json && !matches!(extension.as_str(), "cfg" | "toml" | "ini" | "properties") {
             return skip_extra(path, context);
         }
     }
