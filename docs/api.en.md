@@ -80,7 +80,7 @@ The `launch` record includes `run_id`, nullable `profile_id`, `version`, `pid`, 
 
 ## Desktop application
 
-The Tauri desktop application is `ccl-gui`, distributed separately from CLI ZIPs. This API reference targets v0.4.1; GitHub Releases is authoritative for package availability. The original v0.2.0 macOS signature limitation and the v0.2.1 bundle-signing fix remain documented in the user guide. Invoke commands through Tauri's `invoke` API. Successful commands return their typed value. A failed command rejects with a serialized `{ "code": "...", "message": "..." }` error; these GUI error codes are separate from CLI error codes and exit statuses.
+The Tauri desktop application is `ccl-gui`, distributed separately from CLI ZIPs. This API reference targets v0.4.2; GitHub Releases is authoritative for package availability. The original v0.2.0 macOS signature limitation and the v0.2.1 bundle-signing fix remain documented in the user guide. Invoke commands through Tauri's `invoke` API. Successful commands return their typed value. A failed command rejects with a serialized `{ "code": "...", "message": "..." }` error; these GUI error codes are separate from CLI error codes and exit statuses.
 
 Common GUI error codes include `setup_required` (confirm a game root), `library_unavailable` (metadata cannot safely be read), `configuration_error`, `task_busy`, `task_not_found`, `task_not_cancellable`, `path_not_selected`, `cancelled`, and `update_error`. Commands may return additional operation-specific codes; consumers should branch on `code`, not localized message text.
 
@@ -183,7 +183,7 @@ cargo doc -p ccl-core --no-deps --open
 | `update::UpdateService / update::Installation` | `check / stage; channel / set_channel / status / prepare_rollback / launch_helper / for_recovery` | Release checks and executable update transaction |
 | `diagnostics::DiagnosticsService` | `doctor / diagnose_run / export` | Local health checks, bounded run classification and allowlisted exports |
 
-`ModpackService::inspect_summary` and `ImportFormatService::inspect` include an optional `skipped_root_files` array of relative names for skipped extras, including PCL launcher settings. The desktop import preview and `pack inspect` expose this field inside `manifest`. Skipped entries are neither extracted nor recorded as owned files.
+`ModpackService::inspect_summary` and `ImportFormatService::inspect` include an optional `skipped_root_files` array of relative names for skipped extras, including embedded files under top-level `PCL/`, `HMCL/` and `.hmcl/` directories (case-insensitive). The desktop import preview and `pack inspect` expose this field inside `manifest`. Skipped entries are neither extracted nor recorded as owned files.
 
 `modpack_format::read_pack` returns disk-backed overrides (`BTreeMap<String, PathBuf>`) owned by `PackArchive`; keep the archive alive while reading those paths. `write_pack` accepts source file paths and streams them. Import limits are 8 GiB per file, 64 GiB total declared archive/download data, 100,000 entries and 2 MiB manifest JSON. `ModpackService::inspect` validates metadata without extracting payloads. Import streams validate actual sizes, check free space and support cancellation with temporary cleanup.
 
